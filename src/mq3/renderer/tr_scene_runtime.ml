@@ -252,7 +252,7 @@ function maskChanged(previous,current)
 end function
 /// Updates `state.areaMask`, `state.refdef`, `state.frameSceneNum`, `state.sceneCount`, `state.firstSceneDrawSurf` in `mq3.renderer.tr_scene_runtime.RE_RenderScene`; returns `parms`.
 /// @param state Mutable record or buffer; this call updates `state.areaMask`, `state.refdef`, `state.frameSceneNum`, `state.sceneCount`, `state.firstSceneDrawSurf`.
-/// @param input Record providing `input.rdflags`, `input.areamask`, `input.x`, `input.y`, `input.width`, `input.height`.
+/// @param input Record providing `input.rdflags`, `input.areamask`, `input.x`, `input.y`, `input.width`, `input.height`; the area mask is copied when it changes.
 function RE_RenderScene(state,input)
   if state==void or input==void then return fail("missing state or refdef") end if
   if not state.registered then return false end if
@@ -260,7 +260,15 @@ function RE_RenderScene(state,input)
   if state.noRefresh then return false end if
   if not state.worldLoaded and (input.rdflags&RDF_NOWORLDMODEL)==0 then return fail("NULL worldmodel") end if
   start=now(state);changed=false
-  if (input.rdflags&RDF_NOWORLDMODEL)==0 then changed=maskChanged(state.areaMask,input.areamask);state.areaMask=input.areamask end if
+  if (input.rdflags&RDF_NOWORLDMODEL)==0 then
+    changed=maskChanged(state.areaMask,input.areamask)
+    if changed then
+      // The original renderer copies the mask; keep the previous value when
+      // callers reuse the input array across scene submissions.
+      state.areaMask=array(len(input.areamask),0)
+      if len(input.areamask)>0 then for index=0 to len(input.areamask)-1 state.areaMask[index]=input.areamask[index] end for end if
+    end if
+  end if
   entities=queue.sceneEntities(state.scene);lights=queue.sceneLights(state.scene);polys=queue.scenePolys(state.scene)
   if not state.dynamicLight or state.vertexLight or state.hardwareType==queue.GLHW_PERMEDIA2 then lights=[] end if
   state.refdef=Refdef(input.x,input.y,input.width,input.height,input.fovX,input.fovY,input.vieworg,input.viewaxis,input.time,input.rdflags,state.areaMask,changed,input.text,input.time*0.001,state.firstSceneDrawSurf,entities,lights,polys)

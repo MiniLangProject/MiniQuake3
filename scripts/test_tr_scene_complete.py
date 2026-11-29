@@ -37,7 +37,7 @@ def main() -> None:
     invoke("test_scene_queue.py")
     invoke("build.py", "--source", "tests/tr_scene_complete_contracts.ml", "--output", "tr_scene_complete_contracts.exe")
     contracts = run([ROOT / "build/tr_scene_complete_contracts.exe"], ROOT / "build").strip()
-    if contracts != "PASS: 32 complete tr_scene contracts":
+    if contracts != "PASS: 34 complete tr_scene contracts":
         raise RuntimeError(contracts)
     invoke("test_qvm_scene_geometry.py")
     invoke("test_qvm_scene_batch.py")
@@ -68,13 +68,14 @@ def main() -> None:
     files = [source, facade, ROOT / "src/mq3/renderer/scene_queue.ml", ROOT / "tests/tr_scene_complete_contracts.ml"]
     report = {
         "passed": True, "symbols": len(EXPECTED), "unchanged_header_records": previous["records"],
-        "contracts": 32, "retail": retail,
+        "contracts": 34, "retail": retail,
         "scope": "All tr_scene.c symbols: SMP-frame reset, scene marks, polygon/entity/light submission, world polygon draw-surfaces, refdef/areamask/view construction, multi-scene isolation, dynamic-light policy and productive retained-QVM view dispatch.",
         "sources": {str(path.relative_to(ROOT)).replace("\\", "/"): sha(path) for path in files},
     }
     out = ROOT / "build/reference/tr_scene_complete"; out.mkdir(parents=True, exist_ok=True)
     (out / "result.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
-    print(f"PASS: {len(EXPECTED)}/{len(EXPECTED)} tr_scene symbols + {previous['records']} exact ABI records + 32 native contracts + Retail QVM renderer traps")
+    retail_status = "Retail QVM renderer traps" if args.data_root else "Retail not requested"
+    print(f"PASS: {len(EXPECTED)}/{len(EXPECTED)} tr_scene symbols + {previous['records']} exact ABI records + 34 native contracts + {retail_status}")
 
 
 if __name__ == "__main__":

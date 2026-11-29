@@ -537,11 +537,16 @@ end function
 /// @param map Value forwarded as `map` to `mq3.renderer.world_surface_selection.visibleFaces`.
 /// @param cameraCluster Value forwarded as `cameraCluster` to `mq3.renderer.world_surface_selection.visibleFaces`.
 /// @param pvsUsed Value forwarded as `pvsUsed` to `mq3.renderer.world_surface_selection.visibleFaces`.
-/// @param areaMask Value assigned to `cache.areaMask`.
+/// @param areaMask Area-mask bytes copied into `cache.areaMask` when visibility changes.
 function cachedVisibleFaces(cache,map,cameraCluster,pvsUsed,areaMask)
   if cache==void then return visibleFaces(map,cameraCluster,pvsUsed,areaMask) end if
   if not equalAreaMask(cache.areaMask,areaMask) then
-    cache.areaMask=areaMask
+    // Keep a value snapshot: refdef callers may reuse and mutate one buffer.
+    cache.areaMask=void
+    if areaMask!=void then
+      cache.areaMask=bytes(len(areaMask),0)
+      if len(areaMask)>0 then for index=0 to len(areaMask)-1 cache.areaMask[index]=areaMask[index] end for end if
+    end if
     cache.pvsFaces=array(cache.pvsClusterCount+1,void);cache.nativeVisible=array(cache.pvsClusterCount+1,void)
   end if
   slot=cache.pvsClusterCount;if pvsUsed then slot=cameraCluster end if
