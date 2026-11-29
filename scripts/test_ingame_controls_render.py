@@ -53,11 +53,11 @@ REPLAY_PRESENT = """    if created!=void and (created.buttons&1)!=0 then replayA
     replayMainView=largestView(state.context.renderViews)
     if replayMainView!=void then
       replayCamera=replayMainView.refdef.vieworg;if replayLastCamera==void or replayCamera!=replayLastCamera then replayCameraChanges=replayCameraChanges+1;replayLastCamera=[replayCamera[0],replayCamera[1],replayCamera[2]] end if
-      replayLag=state.context.latestSnapshot.serverTime-replayMainView.refdef.time
+      replayLag=replayRenderedSnapshotTime-replayMainView.refdef.time
       if replayLag>=0 and replayLag<=50 then replayInterpolatedFrames=replayInterpolatedFrames+1 end if
       if replayLag<replayLagMinimum then replayLagMinimum=replayLag end if
       if replayLag>replayLagMaximum then replayLagMaximum=replayLag end if
-      if frames==16 or frames==100 or frames==500 then print "REPLAY clock frame="+str(frames)+" host="+str(serverTime)+" snapshot="+str(state.context.latestSnapshot.serverTime)+" cgame="+str(replayMainView.refdef.time)+" lag="+str(replayLag) end if
+      if frames==16 or frames==100 or frames==500 then print "REPLAY clock frame="+str(frames)+" host="+str(serverTime)+" snapshot="+str(replayRenderedSnapshotTime)+" cgame="+str(replayMainView.refdef.time)+" lag="+str(replayLag) end if
     end if
     replayAmmo=state.context.latestSnapshot.playerState.ammo[2];if replayAmmo<replayLastAmmo then replayAmmoDecreases=replayAmmoDecreases+1 end if;replayLastAmmo=replayAmmo
     if frames==16 or frames%500==0 then print "REPLAY presented frame="+str(frames)+" mode="+replayMode+" views="+str(len(preparedViews))+" textures="+str(len(qvmCatalog.textures))+" hudTextures="+str(len(hudCatalog.textures))+" heap_used="+str(heap_bytes_used())+" heap_committed="+str(heap_bytes_committed())+" gc_cycles="+str(gc_stat(0))+" gc_live="+str(gc_stat(1))+" gc_reclaimed="+str(gc_stat(2))+" gc_background="+str(gc_stat(16))+" simulation_ms="+str(simulationMs)+" geometry_ms="+str(geometryMs)+" render_ms="+str(renderMs) end if
@@ -171,7 +171,7 @@ def add_qvm_profile(text: str, loop: str, finish: str, slow: str, profile_frame:
 
 def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_frame: int, profile_min_ms: int = 50) -> Path:
     source = app.read_text(encoding="utf-8")
-    video = "  mode=desktopVideo.open(state.context.cvars);"
+    video = "  if mode==void then mode=desktopVideo.open(state.context.cvars) end if"
     override = '''  replayWidth=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_width")
   replayHeight=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_height")
   if replayWidth>=160 and replayHeight>=120 then
@@ -187,6 +187,8 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
         raise RuntimeError("Productive input/present boundaries changed; review replay insertion")
     text = source.replace("package mq3.client.qvm_preview_app", "package mq3.tests.controls_render_app")
     text = text.replace(before, REPLAY_INPUT + before).replace(after, after + REPLAY_PRESENT)
+    batch_done = "    afterBatch=window.milliseconds();textureUploadMs=textureUploadMs+afterBatch-afterSoundApply;batchMs=batchMs+afterBatch-afterGeometry\n"
+    text = replace_boundary(text, batch_done, batch_done + "    replayRenderedSnapshotTime=state.context.latestSnapshot.serverTime\n")
     slow = "    if elapsedFrameMs>maximumFrameMs then maximumFrameMs=elapsedFrameMs end if\n"
     if text.count(slow) != 1:
         raise RuntimeError("Productive work-time boundary changed; review slow-frame diagnostics")

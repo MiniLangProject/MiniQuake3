@@ -10,6 +10,7 @@ import mq3.client.desktop_video as desktopVideo
 import mq3.client.map_loading as mapLoading
 import mq3.client.cinematic_runtime as cinematics
 import mq3.client.cgame_clock as cgameClock
+import mq3.client.local_server_worker as localServerWorker
 import mq3.client.demo_playback as demos
 import mq3.client.remote_play as remote
 import mq3.client.qvm_frame_input as frameInput
@@ -813,8 +814,11 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   portalCache=portalPass.worldBatchCache()
   worldSelectMs=0;worldRebuildMs=0;worldEffectsMs=0;portalPrepareMs=0;worldRebuildCount=0
   frameHistogram=frameTiming.histogram();maximumFrameMs=0;interactiveInput=maxFrames<0
+  serverWorker=void;if source==void then serverWorker=localServerWorker.create();if serverWorker is error then window.shutdown();match.shutdown(state);return serverWorker end if end if
+  defer localServerWorker.close(serverWorker)
+  pendingGameSounds=[]
   while not window.shouldClose() and not quitRequested and (maxFrames<0 or frames<maxFrames)
-    startedAt=window.milliseconds();uiTime=simulationStart+frameTiming.elapsed(realStart,startedAt);steps=0;state.context.soundCommands=[]
+    startedAt=window.milliseconds();uiTime=simulationStart+frameTiming.elapsed(realStart,startedAt);steps=0;state.context.soundCommands=pendingGameSounds;pendingGameSounds=[]
     // Com_ModifyMsec caps a local server frame at 200 ms. Discard excess
     // wall time so a single stall cannot trigger more stalls while catching up.
     frameMsec=frameTiming.elapsed(previousWall,startedAt);if frameMsec>200 then frameMsec=200 end if;previousWall=startedAt
@@ -886,10 +890,8 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
     end if
     wasPaused=paused;hostTime=serverTime
     if source==void then
-      if not paused then botFrame=match.runBotFrame(state,serverTime);if botFrame is error then window.shutdown();match.shutdown(state);return botFrame end if end if
-      while not paused and simulationTime+50<=serverTime and steps<4
-        simulationTime=simulationTime+50;advanced=advanceGameTick(state,clientClock,simulationTime);if advanced is error then window.shutdown();match.shutdown(state);return advanced end if;steps=steps+1;simulationTicks=simulationTicks+1
-      end while
+      nextSimulationTime=simulationTime
+      while not paused and nextSimulationTime+50<=serverTime and steps<4 nextSimulationTime=nextSimulationTime+50;steps=steps+1 end while
     else
       synced=try(updateStream(state,source,clientClock,serverTime,demoTime))
       if synced is error then streamFailure=synced;break end if
@@ -897,13 +899,15 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
       if demoPlaying and source.transport.completed and demoTime>state.context.latestSnapshot.serverTime then session.action="menu";break end if
     end if
     state.context.now=serverTime
-    // Local ClientThink runs immediately in this frame. Using the preceding
-    // Cgame time would defer a long frame's movement until the next draw.
+    // Local commands use this frame's host time for immediate prediction.
+    // The game VM consumes them after Cgame has prepared the render packet.
     cmdTime=serverTime
     if source!=void then cmdTime=frameInput.commandTime(frameState,clientClock.state.serverTime,clientClock.state.connectionState==8) end if
     created=frameInput.finish(frameState,plan,cmdTime,match.cgameUserCmdValue(state),match.cgameSensitivity(state),match.keyCatcher(state),match.anyKeyDown(state));if created is error then window.shutdown();match.shutdown(state);return created end if
     if source==void then
-      if created!=void then submitted=match.submitUsercmdAtHostTime(state,0,created,serverTime);if submitted is error then window.shutdown();match.shutdown(state);return submitted end if end if
+      // Prediction sees this command now; the game VM consumes it in the
+      // worker after Cgame has finished preparing this frame's render data.
+      if created!=void then recorded=match.recordLocalUsercmd(state.context,0,created);if recorded is error then window.shutdown();match.shutdown(state);return recorded end if end if
     else if not demoPlaying then
       sent=try(sendStreamFrame(state,source,created,serverTime));if sent is error then streamFailure=sent;break end if
     end if
@@ -949,11 +953,16 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
     afterVideoBind=window.milliseconds();videoBindMs=videoBindMs+afterVideoBind-afterHud
     if len(state.context.assets)!=soundAssetCount then synced=qvmSoundAssets.sync(soundCatalog,state.context.assets,state.context.assetKinds);if synced is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return synced end if;soundAssetCount=len(state.context.assets) end if
     applied=qvmPlayback.apply(audio,state.context.soundCommands);if applied is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return applied end if
+    appliedSoundCount=len(state.context.soundCommands)
     afterSoundApply=window.milliseconds();soundApplyMs=soundApplyMs+afterSoundApply-afterVideoBind
     if qvmCatalog.nextTextureSlot>uploadedSceneSlot then uploaded=worldBatch.uploadMaterialsFrom(qvmCatalog,uploadedSceneSlot);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if;uploadedSceneSlot=qvmCatalog.nextTextureSlot end if
     videoUploads=qvmVideo.update(videoManager,uiTime);if videoUploads is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return videoUploads end if
     for each videoUpload in videoUploads if not window.uploadTextureNoMip(videoUpload.slot,videoUpload.pixels,videoUpload.width,videoUpload.height) then audioOutput.shutdown();window.shutdown();match.shutdown(state);return fail("could not upload shader cinematic frame") end if end for
     afterBatch=window.milliseconds();textureUploadMs=textureUploadMs+afterBatch-afterSoundApply;batchMs=batchMs+afterBatch-afterGeometry
+    if serverWorker!=void and (steps>0 or created!=void or not paused and state.game.botEnable!=0) then
+      queued=localServerWorker.submit(serverWorker,state,serverTime,simulationTime,steps,created!=void,not paused)
+      if queued is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return queued end if
+    end if
     window.beginFrame(0,0,0)
     preparedViewIndex=0
     for each preparedView in preparedViews
@@ -961,11 +970,11 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
       preparedPortal=void;if preparedPortals!=void then preparedPortal=preparedPortals[preparedViewIndex] end if
       if preparedPortal!=void then
         if (preparedPortal.plan.refdef.flags&1)==0 then
-          if skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedPortal.plan.refdef.viewaxis,preparedPortal.target.area,preparedPortal.plan.refdef.time);if drawn is error then window.shutdown();match.shutdown(state);return drawn end if end if
-          drawn=worldBatch.drawMaterialsLitViewport(preparedPortal.world,preparedPortal.target.projection,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.target.area);if drawn is error then window.shutdown();match.shutdown(state);return drawn end if
+          if skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedPortal.plan.refdef.viewaxis,preparedPortal.target.area,preparedPortal.plan.refdef.time);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if end if
+          drawn=worldBatch.drawMaterialsLitViewport(preparedPortal.world,preparedPortal.target.projection,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.target.area);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
         end if
-        drawn=sceneBatch.drawLitViewportShadows(preparedPortal.batch,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.plan.view.mirror);if drawn is error then window.shutdown();match.shutdown(state);return drawn end if
-        drawn=flares.drawViewport(flareCatalog,fogCatalog,preparedPortal.source.scene.dlights,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedViewIndex*2);if drawn is error then window.shutdown();match.shutdown(state);return drawn end if
+        drawn=sceneBatch.drawLitViewportShadows(preparedPortal.batch,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.plan.view.mirror);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
+        drawn=flares.drawViewport(flareCatalog,fogCatalog,preparedPortal.source.scene.dlights,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedViewIndex*2);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
         // Match RB_BeginDrawingView: retain portal color, reset depth, then
         // let the main portal surface mask the recursive image.
         window.clearDepth(0.0)
@@ -974,14 +983,27 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
         // A fullscreen software sky would erase the retained recursive color.
         // With a portal, draw it at far depth after the portal/main world so
         // the depth-writing portal surface masks it like the original sky.
-        if preparedPortal==void and skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedView.source.refdef.viewaxis,preparedView.target.area,preparedView.source.refdef.time);if drawn is error then window.shutdown();match.shutdown(state);return drawn end if end if
-        drawn=worldBatch.drawMaterialsLitViewport(worldPrepared,preparedView.target.projection,preparedView.source.refdef.time,preparedView.source.scene.dlights,preparedView.target.area);if drawn is error then window.shutdown();match.shutdown(state);return drawn end if
-        if preparedPortal!=void and skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedView.source.refdef.viewaxis,preparedView.target.area,preparedView.source.refdef.time);if drawn is error then window.shutdown();match.shutdown(state);return drawn end if end if
+        if preparedPortal==void and skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedView.source.refdef.viewaxis,preparedView.target.area,preparedView.source.refdef.time);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if end if
+        drawn=worldBatch.drawMaterialsLitViewport(worldPrepared,preparedView.target.projection,preparedView.source.refdef.time,preparedView.source.scene.dlights,preparedView.target.area);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
+        if preparedPortal!=void and skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedView.source.refdef.viewaxis,preparedView.target.area,preparedView.source.refdef.time);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if end if
       end if
-      drawn=sceneBatch.drawLitViewportShadows(preparedView.batch,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedView.source.scene.dlights,false);if drawn is error then window.shutdown();match.shutdown(state);return drawn end if
-      drawn=flares.drawViewport(flareCatalog,fogCatalog,preparedView.source.scene.dlights,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedViewIndex*2+1);if drawn is error then window.shutdown();match.shutdown(state);return drawn end if
+      drawn=sceneBatch.drawLitViewportShadows(preparedView.batch,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedView.source.scene.dlights,false);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
+      drawn=flares.drawViewport(flareCatalog,fogCatalog,preparedView.source.scene.dlights,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedViewIndex*2+1);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
       preparedViewIndex=preparedViewIndex+1
     end for
+    if serverWorker!=void then
+      completed=localServerWorker.join(serverWorker);if completed is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return completed end if
+      if completed!=void then
+        simulationTime=completed.simulationTime;simulationTicks=simulationTicks+completed.ticks
+        if completed.snapshotNumber>=0 then
+          published=cgameClock.publishSnapshot(clientClock,completed.snapshotNumber,completed.snapshotServerTime,0)
+          if published is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return published end if
+        end if
+        if appliedSoundCount<len(state.context.soundCommands) then
+          for index=appliedSoundCount to len(state.context.soundCommands)-1 pendingGameSounds=pendingGameSounds+[state.context.soundCommands[index]] end for
+        end if
+      end if
+    end if
     if not uiFullscreen then cinematicDraws=drawCinematics(state,mode);if cinematicDraws is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return cinematicDraws end if end if
     hudTime=view.refdef.time;if uiSession.active(ui) then hudTime=uiTime end if
     drawn=qvm2d.draw(hudCatalog,hudTime);if drawn is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return drawn end if

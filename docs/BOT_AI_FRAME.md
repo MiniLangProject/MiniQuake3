@@ -1,5 +1,23 @@
 # BotAI frame parity
 
+## Local match worker
+
+`src/mq3/client/local_server_worker.ml` runs the local server phase on one
+native worker: `BOTAI_START_FRAME`, fixed 50 ms `GAME_RUN_FRAME` ticks,
+productive snapshots, and the human `GAME_CLIENT_THINK`. The render thread
+records the new user command before Cgame prediction, finishes all Cgame/UI
+calls and prepares the 3D draw data, then submits one bounded job. It draws
+the prepared world and entities while the server runs, and joins the worker
+before another Cgame/UI call or match shutdown. The game, Cgame and UI QVMs
+share a runtime and are never entered concurrently. Snapshots and game sounds
+created by the worker become available on the following client frame. Remote
+matches and demos keep their existing synchronous path.
+
+The productive replay check is `python scripts/test_ingame_controls_render.py
+--published-compiler --data-root build/reference/retail-root --mode moving
+--map q3dm4 --bots 3 --frames 600`. It measures the snapshot visible to Cgame
+at render preparation, before the worker publishes the next one.
+
 `src/mq3/game/bot_ai_frame.ml` ports the Baseq3 `ai_main.c` frame boundary:
 
 - `BotAI_GetClientState`, `BotAI_GetEntityState` and `BotAI_GetSnapshotEntity`
