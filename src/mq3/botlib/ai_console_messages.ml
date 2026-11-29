@@ -54,7 +54,7 @@ end struct
 
 /// Build the initial free-slot list in ascending order from zero to capacity minus one.
 /// @param capacity Maximum number of entries to allocate or retain.
-function initialFreeSlots(capacity) values=[];for index=0 to capacity-1 values=values+[index] end for;return values end function
+function initialFreeSlots(capacity) values=array(capacity,0);for index=0 to capacity-1 values[index]=index end for;return values end function
 /// Build the `mq3.botlib.ai_console_messages.State` result for `createWithCapacity`. Return paths include `State(pools,array(capacity,void),initialFreeSlots(capacity),0.0,capacity)`.
 /// @param pools Initial value stored in `mq3.botlib.ai_console_messages.State.pools`.
 /// @param capacity Maximum number of entries to allocate or retain.
@@ -69,11 +69,13 @@ function create(pools) return createWithCapacity(pools,DEFAULT_MAX_MESSAGES) end
 /// @param state AI console messages state; accesses `time`. May update `state.time` in place.
 /// @param time Time value in the units expected by this module.
 function setTime(state,time) if state!=void then state.time=time end if;return 0 end function
-/// Set `state.freeSlots` to `[]` and `state.freeSlots` to `next` in `mq3.botlib.ai_console_messages.popFree`. Return paths include `slot`.
+/// Remove the lowest free slot with one linear copy, preserving the original allocation order.
 /// @param state AI console messages state; accesses `freeSlots`. May update `state.freeSlots` in place.
 function popFree(state)
   if state==void or len(state.freeSlots)==0 then return -1 end if;slot=state.freeSlots[0]
-  if len(state.freeSlots)==1 then state.freeSlots=[] else next=[];for index=1 to len(state.freeSlots)-1 next=next+[state.freeSlots[index]] end for;state.freeSlots=next end if;return slot
+  count=len(state.freeSlots)
+  if count==1 then state.freeSlots=[] else next=array(count-1,0);for index=1 to count-1 next[index-1]=state.freeSlots[index] end for;state.freeSlots=next end if
+  return slot
 end function
 /// Copy chat text into a zero-filled fixed-size message buffer, truncating input to the buffer capacity.
 /// @param text Text to parse, format or deliver.

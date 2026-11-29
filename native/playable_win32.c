@@ -362,6 +362,43 @@ PLAYABLE_API int playable_window_update_specular_pass(unsigned char *records,int
     _mm_setcsr(savedControl);return 1;
 }
 
+/* Static BSP bulge stages share one shader clock and immutable source
+ * vertices. Each 96-byte source triangle contains three 32-byte vertices:
+ * float32 position[3], normal[3], baseU, padding. The 4096-byte table stores
+ * 1024 MiniLang-computed float32 wave samples. Updating the whole pass avoids
+ * thousands of managed arrays and per-vertex FFI calls on q3dm4. */
+PLAYABLE_API int playable_window_update_bulge_pass(unsigned char *records,int recordBytes,
+        const unsigned char *sourceBytes,int sourceLength,const unsigned char *tableBytes,int tableLength,
+        int triangleCount,double width,double speed,double shaderMilliseconds,
+        double eyeX,double eyeY,double eyeZ,int specular) {
+    float eye[3];int triangle,vertex;unsigned int savedControl;
+    if(!records || !sourceBytes || !tableBytes || triangleCount<0 ||
+            triangleCount>PLAYABLE_TRIANGLE_BATCH_MAX_COUNT || recordBytes<0 || sourceLength<0 ||
+            triangleCount>recordBytes/PLAYABLE_TRIANGLE_BATCH_RECORD_BYTES ||
+            triangleCount>sourceLength/96 || tableLength<4096) return 0;
+    savedControl=_mm_getcsr();_mm_setcsr((savedControl & ~0xe07fU) | 0x1f80U);
+    eye[0]=(float)eyeX;eye[1]=(float)eyeY;eye[2]=(float)eyeZ;
+    for(triangle=0;triangle<triangleCount;++triangle) {
+        playableTriangleBatchRecord *record=(playableTriangleBatchRecord *)(records+(SIZE_T)triangle*PLAYABLE_TRIANGLE_BATCH_RECORD_BYTES);
+        for(vertex=0;vertex<3;++vertex) {
+            float source[8],scale,phase32,expanded;
+            double phase;
+            int index,axis;
+            unsigned char *color=record->vertexColor[vertex];
+            memcpy(source,sourceBytes+((SIZE_T)triangle*3u+(SIZE_T)vertex)*32u,sizeof(source));
+            phase=((double)source[6]*width+shaderMilliseconds*0.001*speed)/(2.0*3.14159265358979323846);
+            phase32=(float)phase;expanded=(float)(phase32*1024.0f);index=((int)expanded)&1023;
+            memcpy(&scale,tableBytes+(SIZE_T)index*4u,4);
+            for(axis=0;axis<3;++axis)
+                record->vertex[vertex][axis]=(float)((double)source[axis]+(double)source[axis+3]*(double)scale);
+            record->vertex[vertex][7]=1.0f;
+            color[0]=color[1]=color[2]=255;
+            color[3]=specular ? specularByte(record->vertex[vertex],source+3,eye) : 255;
+        }
+    }
+    _mm_setcsr(savedControl);return 1;
+}
+
 static void writeScreenQuadVertex(playableTriangleBatchRecord *record, int vertex,
         double x, double y, double depth, double u, double v,
         int red, int green, int blue, int alpha) {

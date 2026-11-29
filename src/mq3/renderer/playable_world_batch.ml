@@ -117,6 +117,10 @@ struct StagePass
   initialized
   /// Normals retained for view-dependent specular-alpha generation.
   specularNormals
+  /// Packed immutable positions, normals, and base U for a single bulge deform.
+  bulgeSource
+  /// Shader-exact float32 sine samples for native bulge updates.
+  bulgeTable
 end struct
 /// Data record for `mq3.renderer.playable_world_batch.MaterialBatch`; groups `base`, `passes`, `sourceTriangles`, `drawableTriangles`, `emittedTriangles`, `skippedSky`, and 17 further fields.
 struct MaterialBatch
@@ -387,6 +391,32 @@ end function
 /// Calls `mq3.renderer.playable_world_batch.packSpecularNormalsInto` with `(sourceNormals,bytes(len(sourceNormals)*36,0))` and returns its result.
 /// @param sourceNormals Value forwarded as `sourceNormals` to `mq3.renderer.playable_world_batch.packSpecularNormalsInto`.
 function packedSpecularNormals(sourceNormals) return packSpecularNormalsInto(sourceNormals,bytes(len(sourceNormals)*36,0)) end function
+
+/// Pack one bulge pass's immutable source vertices into 32-byte native records.
+function packBulgeSourceInto(sourcePositions,sourceNormals,sourceDeformUvs,packed)
+  for triangle=0 to len(sourcePositions)-1
+    for vertex=0 to 2
+      offset=(triangle*3+vertex)*32;position=sourcePositions[triangle][vertex];normal=sourceNormals[triangle][vertex]
+      for axis=0 to 2 window.writeBatchF32(packed,offset+axis*4,position[axis]);window.writeBatchF32(packed,offset+12+axis*4,normal[axis]) end for
+      window.writeBatchF32(packed,offset+24,sourceDeformUvs[triangle][vertex][0])
+    end for
+  end for
+  return packed
+end function
+
+/// Reuse the exact MiniLang wave sampler once per phase instead of creating a Wave for every vertex and frame.
+function packedBulgeTable(deform)
+  packed=bytes(4096,0);wave=shaderParser.Wave(1,0.0,deform.bulgeHeight,0.0,0.0)
+  for index=0 to 1023 window.writeBatchF32(packed,index*4,materials.waveSampleOffset(wave,0,index/1024.0)) end for
+  return packed
+end function
+
+/// Limit the native bulge path to static-UV identity stages with one shared shader clock.
+function nativeBulgeEligible(material,stage,sourceShaderTimes)
+  if len(material.deforms)!=1 or material.deforms[0].kind!="bulge" or len(stage.uvMods)>0 or stage.rgbGen!="identity" or (stage.alphaGen!="identity" and stage.alphaGen!="lightingspecular") or (stage.tcGen!="texture" and not stage.bspLightmap) or len(stage.slots)>1 or material.timeOffset!=0.0 or material.clampTime!=0.0 then return false end if
+  for each triangleTimes in sourceShaderTimes for each shaderTime in triangleTimes if shaderTime!=0.0 then return false end if end for end for
+  return true
+end function
 /// Builds `mq3.renderer.playable_world_batch.StagePass` after updating `sourceUvs[outputIndex]`, `sourcePositions[outputIndex]`, `sourceIndexes[outputIndex]`, `sourceDeformUvs[outputIndex]`.
 /// @param triangles Sequence traversed as `triangle` while producing this result.
 /// @param material Record providing `material.deforms`, `material.stages`, `material.textureIndex`, `material.sort`, `material.polygonOffset`, `material.timeOffset`.
@@ -423,8 +453,11 @@ function buildStagePassTriangles(triangles,material,stage,primary,depthEqual,ind
   vertexCache=void;if not hasDeform(material.deforms,"autosprite") and not hasDeform(material.deforms,"autosprite2") then vertexCache=createVertexCacheWithScratch(sourceIndexes,indexScratch) end if
   firstStage=void;if len(material.stages)>0 then firstStage=material.stages[0] end if
   specularNormals=void
-  if stage.tcGen=="texture" and stage.rgbGen=="identity" and stage.alphaGen=="lightingspecular" and len(stage.uvMods)==0 and len(stage.slots)==1 and len(material.deforms)==0 and not stage.bspLightmap then specularNormals=packedSpecularNormals(sourceNormals) end if
-  return StagePass(commands,sourceUvs,sourceDeformUvs,sourcePositions,sourceIndexes,sourceNormals,sourceColors,sourceEntityColors,sourceEntityTexCoords,sourceShaderTimes,[],materials.fogAdjustment(firstStage,stage),stage,material.textureIndex,material.deforms,normalNoise,vertexCache,0,primary,depthEqual,material.sort,material.polygonOffset,material.timeOffset,material.clampTime,false,specularNormals)
+  staticSpecularNormals=len(material.deforms)==0 or (len(material.deforms)==1 and material.deforms[0].kind=="bulge")
+  if stage.tcGen=="texture" and stage.rgbGen=="identity" and stage.alphaGen=="lightingspecular" and len(stage.uvMods)==0 and len(stage.slots)==1 and staticSpecularNormals and normalNoise==void and not stage.bspLightmap then specularNormals=packedSpecularNormals(sourceNormals) end if
+  bulgeSource=void;bulgeTable=void
+  if nativeBulgeEligible(material,stage,sourceShaderTimes) then bulgeSource=packBulgeSourceInto(sourcePositions,sourceNormals,sourceDeformUvs,bytes(count*96,0));bulgeTable=packedBulgeTable(material.deforms[0]) end if
+  return StagePass(commands,sourceUvs,sourceDeformUvs,sourcePositions,sourceIndexes,sourceNormals,sourceColors,sourceEntityColors,sourceEntityTexCoords,sourceShaderTimes,[],materials.fogAdjustment(firstStage,stage),stage,material.textureIndex,material.deforms,normalNoise,vertexCache,0,primary,depthEqual,material.sort,material.polygonOffset,material.timeOffset,material.clampTime,false,specularNormals,bulgeSource,bulgeTable)
 end function
 /// Computes `buildStagePass` from `buildStagePassTriangles(triangles,material,stage,primary,depthEqual,vertexIndexScratch())` using `mq3.renderer.playable_world_batch.isSky`, `mq3.renderer.playable_world_batch.buildStagePassTriangles`, `mq3.renderer.playable_world_batch.vertexIndexScratch`.
 /// @param renderData Record providing `renderData.triangles`.
@@ -542,6 +575,10 @@ function refreshStagePass(pass,renderData)
   // portal clipping may change sharing). Old cache slots must never survive.
   if indexTopologyChanged and not hasDeform(pass.deforms,"autosprite") and not hasDeform(pass.deforms,"autosprite2") then pass.vertexCache=createVertexCache(pass.sourceIndexes) end if
   if pass.specularNormals!=void then packSpecularNormalsInto(pass.sourceNormals,pass.specularNormals) end if
+  if pass.bulgeSource!=void then
+    uniformTime=true;for each times in pass.sourceShaderTimes for each value in times if value!=0.0 then uniformTime=false end if end for end for
+    if uniformTime then packBulgeSourceInto(pass.sourcePositions,pass.sourceNormals,pass.sourceDeformUvs,pass.bulgeSource) else pass.bulgeSource=void end if
+  end if
   return true
 end function
 /// Updates `batch.base`, `batch.sourceTriangles`, `batch.drawableTriangles`, `batch.emittedTriangles`, `batch.skippedSky` in `mq3.renderer.playable_world_batch.refreshMaterials`; returns `batch`.
@@ -817,7 +854,12 @@ end function
 /// @param fogCatalog Record providing `fogCatalog.fogs`.
 function updatePassAxesFog(pass,viewOrigin,leftDir,upDir,nowMilliseconds,fogCatalog)
   slot=materials.slotAt(pass.stage,nowMilliseconds);if pass.initialized and not passChanges(pass,fogCatalog) then return slot end if
-  if pass.specularNormals!=void and (fogCatalog==void or not passHasFog(pass)) then
+  if pass.bulgeSource!=void and (fogCatalog==void or not passHasFog(pass)) then
+    deform=pass.deforms[0];clock=materials.shaderMilliseconds(nowMilliseconds,0.0,pass.timeOffset,pass.clampTime)
+    updated=window.updateBulgePass(pass.commands,pass.bulgeSource,pass.bulgeTable,deform.bulgeWidth,deform.bulgeSpeed,clock,viewOrigin,pass.stage.alphaGen=="lightingspecular")
+    if updated is error then return updated end if;pass.initialized=true;return slot
+  end if
+  if pass.specularNormals!=void and len(pass.deforms)==0 and (fogCatalog==void or not passHasFog(pass)) then
     updated=window.updateSpecularPass(pass.commands,pass.specularNormals,viewOrigin);if updated is error then return updated end if
     pass.initialized=true;return slot
   end if
@@ -825,6 +867,8 @@ function updatePassAxesFog(pass,viewOrigin,leftDir,upDir,nowMilliseconds,fogCata
   cacheEpoch=0;if pass.vertexCache!=void then pass.cacheSerial=pass.cacheSerial+1;cacheEpoch=pass.cacheSerial end if
   forward=[leftDir[1]*upDir[2]-leftDir[2]*upDir[1],leftDir[2]*upDir[0]-leftDir[0]*upDir[2],leftDir[0]*upDir[1]-leftDir[1]*upDir[0]];spriteNormal=[0.0-forward[0],0.0-forward[1],0.0-forward[2]]
   stage=pass.stage
+  nativeSpecular=pass.specularNormals!=void and (fogCatalog==void or not passHasFog(pass))
+  nativeWhite=[255,255,255,255]
   hasDeforms=len(pass.deforms)>0
   hasUvMods=len(stage.uvMods)>0
   environment=stage.tcGen=="environment"
@@ -887,8 +931,8 @@ function updatePassAxesFog(pass,viewOrigin,leftDir,upDir,nowMilliseconds,fogCata
         end if
         stageColor=uniformColor
         if stageColor==void then
-          stageColor=materials.stageColorAtEntity(stage,pass.sourceColors[colorTriangle][colorVertex],pass.sourceEntityColors[colorTriangle][colorVertex],position,viewOrigin,entityNow)
-          if specular then stageColor[3]=specularAlpha(position,sourceNormal,viewOrigin) end if
+          if nativeSpecular then stageColor=nativeWhite else stageColor=materials.stageColorAtEntity(stage,pass.sourceColors[colorTriangle][colorVertex],pass.sourceEntityColors[colorTriangle][colorVertex],position,viewOrigin,entityNow) end if
+          if specular and not nativeSpecular then stageColor[3]=specularAlpha(position,sourceNormal,viewOrigin) end if
           if constantColor then uniformColor=stageColor end if
         end if
         if cacheSlot>=0 then
@@ -905,6 +949,7 @@ function updatePassAxesFog(pass,viewOrigin,leftDir,upDir,nowMilliseconds,fogCata
       updated=window.updateStageVertex(pass.commands,triangleIndex,vertex,position,uv,stageColor);if updated is error then return updated end if
     end for
   end for
+  if nativeSpecular then updated=window.updateSpecularPass(pass.commands,pass.specularNormals,viewOrigin);if updated is error then return updated end if end if
   pass.initialized=true
   return slot
 end function

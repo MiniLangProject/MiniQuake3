@@ -199,6 +199,31 @@ function main(args)
   count=count+require(moved==[12.0,2.0,7.0],"move deformation applies one shared waveform displacement")
   bulgeDeform=shaderParser.Deform("bulge",0.0,shaderParser.blankWave(),[0.0,0.0,0.0],6.283185307179586,3.0,0.0);bulged=worldBatch.deformedPosition(a.position,a.normal,[0.25,0.0],[bulgeDeform],0)
   count=count+require(bulged[0]==10.0 and bulged[2]==1.0 and bulged[1]>0.999 and bulged[1]<1.001,"bulge deformation uses base U and Quake sine phase")
+  animatedBulge=shaderParser.Deform("bulge",0.0,shaderParser.blankWave(),[0.0,0.0,0.0],3.0,10.0,1.0)
+  bulgeSpecularMaterial=materials.Material(1,"bulge-specular","bulge-specular",image,99,[lightmapStage,specularStage],[animatedBulge],false,9.0,false,false,0.0,0.0,false)
+  bulgeSpecularBatch=worldBatch.buildMaterials(RenderData(specularTriangles),materials.Catalog([bulgeSpecularMaterial],0,1,1,1,0,1),[false,false,false]);if bulgeSpecularBatch is error then return bulgeSpecularBatch end if
+  bulgeLightmapPass=bulgeSpecularBatch.passes[0];bulgeSpecularPass=bulgeSpecularBatch.passes[1]
+  count=count+require(bulgeLightmapPass.bulgeSource!=void and bulgeSpecularPass.bulgeSource!=void and len(bulgeSpecularPass.bulgeSource)==128*96 and len(bulgeSpecularPass.bulgeTable)==4096 and len(bulgeSpecularPass.specularNormals)==128*36,"bulge stages retain packed source, wave table and specular normals")
+  for each eye in [[100.0,100.0,100.0],[0.125,-127.5,4096.0]]
+    for each now in [0,500,1375]
+      for each bulgePass in [bulgeLightmapPass,bulgeSpecularPass]
+        packedSource=bulgePass.bulgeSource;packedNormals=bulgePass.specularNormals
+        bulgePass.bulgeSource=void;bulgePass.specularNormals=void;slow=worldBatch.updatePassView(bulgePass,eye,now);if slow is error then return slow end if
+        expected=slice(bulgePass.commands.data,0,len(bulgePass.commands.data))
+        bulgePass.bulgeSource=packedSource;bulgePass.specularNormals=packedNormals;fast=worldBatch.updatePassView(bulgePass,eye,now);if fast is error then return fast end if
+        for byteIndex=0 to len(expected)-1
+          if expected[byteIndex]!=bulgePass.commands.data[byteIndex] then
+            offset=byteIndex%128;isPosition=offset>=20 and offset<116 and (offset-20)%32<12
+            if not isPosition then return error(7491,"bulge native non-position parity differs at byte "+str(byteIndex)+" time "+str(now)) end if
+            aligned=byteIndex-byteIndex%4;expectedPosition=numeric.bitsFloat(numeric.readU32(expected,aligned));actualPosition=numeric.bitsFloat(numeric.readU32(bulgePass.commands.data,aligned));delta=expectedPosition-actualPosition;if delta<0.0 then delta=0.0-delta end if
+            limit=0.00001;if expectedPosition>100.0 or expectedPosition< -100.0 then limit=0.0001 end if
+            if delta>limit then return error(7491,"bulge native position differs at byte "+str(byteIndex)+" time "+str(now)+" expected "+str(expectedPosition)+" actual "+str(actualPosition)) end if
+          end if
+        end for
+      end for
+    end for
+  end for
+  count=count+1
   print("PASS: "+str(count)+" playable world batch contracts")
   return 0
 end function

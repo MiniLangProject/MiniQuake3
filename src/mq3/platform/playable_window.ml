@@ -238,6 +238,8 @@ extern function updateStageVertexNative(data as ptr,count as i32,triangle as i32
 /// @param eyeZ Z component of the view position.
 /// @returns 1 when the specular update succeeds; 0 for inconsistent native buffers.
 extern function updateSpecularPassNative(data as ptr,byteCount as i32,normals as ptr,normalBytes as i32,triangles as i32,eyeX as double,eyeY as double,eyeZ as double) from "playable_window.dll" symbol "playable_window_update_specular_pass" returns i32
+/// Updates a packed static BSP bulge pass in one native call, using the shader's 1024-entry float32 wave table.
+extern function updateBulgePassNative(data as ptr,byteCount as i32,source as ptr,sourceBytes as i32,table as ptr,tableBytes as i32,triangles as i32,width as double,speed as double,shaderMilliseconds as double,eyeX as double,eyeY as double,eyeZ as double,specular as i32) from "playable_window.dll" symbol "playable_window_update_bulge_pass" returns i32
 /// Atomically consumes the pending native video-restart request.
 /// @returns The previous request flag; the stored flag is reset to zero.
 extern function takeVideoRestartNative() from "playable_window.dll" symbol "playable_window_take_video_restart" returns i32
@@ -1115,6 +1117,13 @@ end function
 /// @param eye Three-component vector read at indices 0, 1, and 2.
 function updateSpecularPass(batch as TriangleBatch,normals as bytes,eye as array)
   if updateSpecularPassNative(nativeBytesPtr(batch.data),len(batch.data),nativeBytesPtr(normals),len(normals),batch.count,eye[0],eye[1],eye[2])!=1 then return error(7487,"native specular pass rejected") end if
+  return void
+end function
+
+/// Applies a single bulge deform and optional specular alpha to a retained triangle batch.
+function updateBulgePass(batch as TriangleBatch,source as bytes,table as bytes,width as float,speed as float,shaderMilliseconds as float,eye as array,specular as bool)
+  flag=0;if specular then flag=1 end if
+  if updateBulgePassNative(nativeBytesPtr(batch.data),len(batch.data),nativeBytesPtr(source),len(source),nativeBytesPtr(table),len(table),batch.count,width,speed,shaderMilliseconds,eye[0],eye[1],eye[2],flag)!=1 then return error(7487,"native bulge pass rejected") end if
   return void
 end function
 /// Updates `data[offset+channel]` in `mq3.platform.playable_window.writeBatchColor`.

@@ -131,7 +131,8 @@ function stageView(full,commands)
     vertexCache=batches.VertexCache(array(count,void),original.frames,original.positions,original.uvs,original.colors)
   end if
   specularNormals=void;if full.specularNormals!=void then specularNormals=bytes(count*36,0) end if
-  return batches.StagePass(commands,array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),[],full.fogAdjustment,full.stage,full.textureIndex,full.deforms,full.normalNoise,vertexCache,0,full.primary,full.depthEqual,full.sort,full.polygonOffset,full.timeOffset,full.clampTime,false,specularNormals)
+  bulgeSource=void;if full.bulgeSource!=void then bulgeSource=bytes(count*96,0) end if
+  return batches.StagePass(commands,array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),[],full.fogAdjustment,full.stage,full.textureIndex,full.deforms,full.normalNoise,vertexCache,0,full.primary,full.depthEqual,full.sort,full.polygonOffset,full.timeOffset,full.clampTime,false,specularNormals,bulgeSource,full.bulgeTable)
 end function
 /// Builds `mq3.renderer.retained_world_batch.Stream` after updating `firsts[face]`, `counts[face]`.
 /// @param state Record providing `state.world`, `state.fogCatalog`, `state.skyFlags`.
@@ -247,6 +248,7 @@ function stageSources(stream,faces,fogCatalog)
     if count>0 then for index=first to first+count-1
       active.sourceUvs[outputIndex]=full.sourceUvs[index];active.sourceDeformUvs[outputIndex]=full.sourceDeformUvs[index];active.sourcePositions[outputIndex]=full.sourcePositions[index];active.sourceIndexes[outputIndex]=full.sourceIndexes[index];active.sourceNormals[outputIndex]=full.sourceNormals[index];active.sourceColors[outputIndex]=full.sourceColors[index];active.sourceEntityColors[outputIndex]=full.sourceEntityColors[index];active.sourceEntityTexCoords[outputIndex]=full.sourceEntityTexCoords[index];active.sourceShaderTimes[outputIndex]=full.sourceShaderTimes[index]
       if active.vertexCache!=void then active.vertexCache.slots[outputIndex]=full.vertexCache.slots[index] end if
+      if active.bulgeSource!=void then copyBytes(active.bulgeSource,outputIndex*96,full.bulgeSource,index*96,96) end if
       if fogCatalog!=void then active.fogIndexes[outputIndex]=full.fogIndexes[index] end if
       outputIndex=outputIndex+1
     end for end if
