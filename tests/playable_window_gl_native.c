@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <stdio.h>
+#include <GL/gl.h>
 
 __declspec(dllimport) int playable_window_gl_configure(const unsigned char *,int,int,int,int,int,int,int,int);
 __declspec(dllimport) int playable_window_gl_configure_driver(const unsigned char *,int);
@@ -14,6 +15,8 @@ __declspec(dllimport) int playable_window_gl_stencil_bits(void);
 __declspec(dllimport) int playable_window_gl_info(int,unsigned char *,int);
 __declspec(dllimport) int playable_window_gl_has_extension(const unsigned char *,int);
 __declspec(dllimport) int playable_window_gl_set_swap_interval(int);
+__declspec(dllimport) void playable_window_set_anisotropy(int);
+__declspec(dllimport) int playable_window_upload_texture_mipmapped(int,const unsigned char *,int,int,int);
 __declspec(dllimport) void playable_window_begin_frame(int,int,int);
 __declspec(dllimport) void playable_window_gl_end_frame(void);
 __declspec(dllimport) int playable_window_presented_non_black(void);
@@ -23,6 +26,8 @@ __declspec(dllimport) void playable_window_shutdown(void);
 int main(void) {
     static const unsigned char driver[] = "opengl32.dll";
     static const unsigned char impossible[] = "GL_MINIQUAKE3_impossible_extension";
+    static const unsigned char pixels[16] = {255,255,255,255,255,255,255,255,
+                                            255,255,255,255,255,255,255,255};
     unsigned char text[4096];
     int selector;
     if (!playable_window_gl_configure(driver, 12, 24, 24, 8, 0, 0, 0, 0)) return 1;
@@ -39,6 +44,11 @@ int main(void) {
     }
     if (playable_window_gl_has_extension(impossible, (int)sizeof(impossible)-1)) return 6;
     if (!playable_window_gl_set_swap_interval(0)) return 7;
+    playable_window_set_anisotropy(4);
+    if (!playable_window_upload_texture_mipmapped(1, pixels, 2, 2, 1)) return 12;
+    if (glGetError() != GL_NO_ERROR) return 13;
+    playable_window_set_anisotropy(1);
+    if (glGetError() != GL_NO_ERROR) return 14;
     playable_window_begin_frame(12,34,56);
     playable_window_gl_end_frame();
     if (playable_window_presented_non_black() != 320 * 240) return 11;

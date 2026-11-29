@@ -210,10 +210,21 @@ window if the graphics driver cannot switch to the selected display mode.
 Live mode changes scale the QVM's existing logical viewport to the new surface.
 Controls, archived settings and single-player placement use the local
 `baseq3/q3config.cfg` beside the executable.
-Enter `fps` in the game console to toggle the original Cgame FPS counter in
-the upper-right corner. The setting persists as `cg_drawFPS`.
-For display-synchronized presentation, enter `r_swapInterval 1; vid_restart`.
-Use `r_swapInterval 0; vid_restart` to restore uncapped presentation.
+Enter `/fps` in the active game's console to toggle the original Cgame FPS
+counter in the upper-right corner. The command name is `fps`; the leading `/`
+is needed there because unprefixed console text is sent as chat. The setting
+persists as `cg_drawFPS`. Server chat also appears over gameplay for eight
+seconds, independently of the shorter general console notifications.
+For display-synchronized presentation, enter `/r_swapInterval 1; vid_restart`.
+Use `/r_swapInterval 0; vid_restart` to restore uncapped presentation.
+Hardware OpenGL uses 4× anisotropic texture filtering by default when the
+driver supports it, improving surfaces viewed at an angle. Enter
+`/r_anisotropy 1; vid_restart` to disable it or select up to `16` to increase
+it; the renderer clamps the request to the driver's limit.
+After an ordinary single-player arena win, wait for the podium and awards
+sequence, then click **Next** at the bottom right to start the next arena.
+On the postgame screen, two Down-arrow presses followed by Enter select the
+same action. Tier-completion cinematics instead open level selection.
 
 ## Multiplayer, demos and mods
 

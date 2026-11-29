@@ -50,6 +50,9 @@ function apply(registry,toggleFullscreen)
   if picmip<0 then picmip=0 end if;if picmip>16 then picmip=16 end if
   textureMode=cvar.get(registry,"r_textureMode","GL_LINEAR_MIPMAP_NEAREST",cvar.ARCHIVE).string
   window.setTextureSettings(picmip,textureMode)
+  anisotropy=cvar.get(registry,"r_anisotropy","4",cvar.ARCHIVE).integer
+  if anisotropy<1 then anisotropy=1 end if;if anisotropy>16 then anisotropy=16 end if
+  window.setAnisotropy(anisotropy)
   return ActiveMode(active.width,active.height,active.fullscreen,picmip)
 end function
 

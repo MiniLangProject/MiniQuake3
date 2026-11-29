@@ -68,6 +68,7 @@ RASTER_EXPORTS = (
     "playable_window_upload_texture_mipmapped",
     "playable_window_upload_material_texture",
     "playable_window_set_texture_settings",
+    "playable_window_set_anisotropy",
     "playable_window_release_texture",
     "playable_window_draw_triangle",
     "playable_window_draw_triangle_colored",
@@ -143,7 +144,7 @@ def main() -> int:
          "user32.lib", "gdi32.lib", "winmm.lib", f"/Fe:{win_shared_exe}"], env)
     run([str(win_shared_exe)], env)
     run([compiler, "/nologo", "/W4", "/WX", "/O2", str(GL_TEST), str(lib),
-         "user32.lib", "gdi32.lib", f"/Fe:{gl_exe}"], env)
+         "user32.lib", "gdi32.lib", "opengl32.lib", f"/Fe:{gl_exe}"], env)
     run([str(gl_exe)], env)
     print(f"playable window build: PASS ({dll})")
     return 0

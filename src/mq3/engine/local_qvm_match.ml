@@ -2624,6 +2624,11 @@ function cgameServerCommand(context,number)
   // state transition from the same tokenized command, suppressing its host
   // boundaries so chat, voice, shader and HUD effects cannot be duplicated.
   args=[];for index=0 to commands.argc(context.commandState)-1 args=args+[commands.argv(context.commandState,index)] end for
+  if len(args)>1 and (commands.sameInsensitive(args[0],"chat") or commands.sameInsensitive(args[0],"tchat")) then
+    if not commands.sameInsensitive(args[0],"chat") or cvar.variableIntegerValue(context.cvars,"cg_teamChatsOnly")==0 then
+      clientConsole.recordChat(context.clientTextInput.consoleRuntime,nativeCgameServercmds.removeChatEscapeChar(args[1]),context.now)
+    end if
+  end if
   context.nativeServerCmds.time=context.now;context.nativeServerCmds.serverCommandSequence=number;nativeCgameServercmds.serverCommand(context.nativeServerCmds,args,[],false);nativeCgameServercmds.playBufferedVoiceChats(context.nativeServerCmds,false)
   return fetched
 end function

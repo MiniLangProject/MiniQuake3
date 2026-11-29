@@ -9,6 +9,8 @@
 #define MQ_GL_CLAMP_TO_EDGE 0x812F
 #define MQ_GL_MAX_TEXTURE_UNITS 0x84E2
 #define MQ_GL_CLIENT_ACTIVE_TEXTURE 0x84E1
+#define MQ_GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
+#define MQ_GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
 #define MQ_GL_ARRAY_BUFFER_BINDING 0x8894
 #define MQ_GL_ARRAY_BUFFER 0x8892
 #define MQ_GL_SECONDARY_COLOR_ARRAY 0x845E
@@ -86,6 +88,8 @@ static hardwarePackedVertex *hardwarePackedVertices;
 static hardwarePackedState *hardwarePackedStates;
 static int hardwarePackedCapacity;
 static GLint hardwareClientTextureUnits;
+static GLint hardwareMaxAnisotropy = 1;
+static GLint hardwareTextureAnisotropy = 1;
 
 /* Opt-in CPU timing. The normal path performs no profile clock queries or
  * file I/O. Records are bounded, retained in native memory and written once
@@ -194,6 +198,7 @@ static FARPROC hardwareProc(const char *name) {
 static int initializeHardwareRenderer(void) {
     char renderer[32];
     GLint units = 0;
+    const GLubyte *extensions;
 #pragma warning(push)
 #pragma warning(disable:4191)
 #define MQ_GL_LOAD(name) mq_##name = (mq_##name##_proc)hardwareProc(#name); if (!mq_##name) return 0
@@ -225,6 +230,12 @@ static int initializeHardwareRenderer(void) {
     mq_glGetIntegerv(MQ_GL_MAX_TEXTURE_UNITS, &units);
     if (units < 2) return 0;
     hardwareClientTextureUnits = units;
+    hardwareMaxAnisotropy = 1;
+    extensions = playableGlGetString(GL_EXTENSIONS);
+    if (extensions && strstr((const char *)extensions, "GL_EXT_texture_filter_anisotropic")) {
+        mq_glGetIntegerv(MQ_GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &hardwareMaxAnisotropy);
+        if (hardwareMaxAnisotropy < 1) hardwareMaxAnisotropy = 1;
+    }
     if (GetEnvironmentVariableA("MQ3_RENDERER", renderer, sizeof(renderer)) &&
             _stricmp(renderer, "software") == 0) return 0;
     ZeroMemory(hardwareTextures, sizeof(hardwareTextures));
@@ -255,6 +266,9 @@ static void hardwareTextureFilters(const playableTexture *texture) {
     GLenum mag = texture->mipmapped ? hardwareTextureMagFilters[hardwareTextureMode] : GL_LINEAR;
     mq_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min);
     mq_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag);
+    if (hardwareMaxAnisotropy > 1)
+        mq_glTexParameteri(GL_TEXTURE_2D, MQ_GL_TEXTURE_MAX_ANISOTROPY_EXT,
+            texture->mipmapped ? hardwareTextureAnisotropy : 1);
 }
 
 static void hardwareSetTextureMode(int mode) {
@@ -262,6 +276,26 @@ static void hardwareSetTextureMode(int mode) {
     int slot;
     if (mode < 0 || mode > 5 || mode == hardwareTextureMode) return;
     hardwareTextureMode = mode;
+    if (!hardwareRenderer) return;
+    mq_glGetIntegerv(MQ_GL_ACTIVE_TEXTURE, &previousActive);
+    mq_glActiveTexture(MQ_GL_TEXTURE0);
+    mq_glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousBinding);
+    for (slot = 0; slot < PLAYABLE_TEXTURE_SLOTS; ++slot) {
+        if (!hardwareTextures[slot] || !textures[slot].mipmapped) continue;
+        mq_glBindTexture(GL_TEXTURE_2D, hardwareTextures[slot]);
+        hardwareTextureFilters(&textures[slot]);
+    }
+    mq_glBindTexture(GL_TEXTURE_2D, (GLuint)previousBinding);
+    mq_glActiveTexture((GLenum)previousActive);
+}
+
+static void hardwareSetAnisotropy(int requested) {
+    GLint previousActive, previousBinding;
+    int slot;
+    if (requested < 1) requested = 1;
+    if (requested > hardwareMaxAnisotropy) requested = hardwareMaxAnisotropy;
+    if (requested == hardwareTextureAnisotropy) return;
+    hardwareTextureAnisotropy = requested;
     if (!hardwareRenderer) return;
     mq_glGetIntegerv(MQ_GL_ACTIVE_TEXTURE, &previousActive);
     mq_glActiveTexture(MQ_GL_TEXTURE0);

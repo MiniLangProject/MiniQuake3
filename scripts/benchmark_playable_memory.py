@@ -10,15 +10,26 @@ root=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output',type=Path,required=True)
 parser.add_argument('--binary',type=Path,default=root/'build/MiniQuake3.exe')
+parser.add_argument('--archive',type=Path,default=root/'build/PAK0.PK3')
+parser.add_argument('--qvms',type=Path,default=root/'build/reference/qvms')
 parser.add_argument('--mode',choices=('neutral','moving','controls'),default='neutral')
+parser.add_argument('--map',default='q3dm1')
+parser.add_argument('--singleplayer',action='store_true')
+parser.add_argument('--fixed-step-ms',type=int,default=0)
 parser.add_argument('--frames',type=int,default=30000)
 parser.add_argument('--timeout',type=int,default=600)
 parser.add_argument('--max-work-ms',type=float,help='Fail if the reported worst work frame exceeds this latency limit')
 args=parser.parse_args()
 if os.name!='nt':parser.error('Windows process memory APIs are required')
 if args.frames<20 or args.timeout<1:parser.error('frames must be at least20; timeout must be positive')
+if not 0<=args.fixed_step_ms<=50:parser.error('fixed step must be between 0 and 50 ms')
+if args.mode!='neutral' and args.binary==root/'build/MiniQuake3.exe':
+    parser.error('moving/controls require --binary from test_ingame_controls_render.py')
 out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
 binary=args.binary.resolve();binary_hash=hashlib.sha256(binary.read_bytes()).hexdigest()
+archive=args.archive.resolve();qvms=args.qvms.resolve()
+if not archive.is_file() or not all((qvms/name).is_file() for name in ('ui.qvm','cgame.qvm','qagame.qvm')):
+    parser.error('archive and original QVMs are required')
 class Mem(c.Structure):
     _fields_=[('cb',c.c_ulong),('faults',c.c_ulong)]+[(k,c.c_size_t) for k in ['peakWorking','working','peakPaged','paged','peakNonpaged','nonpaged','pagefile','peakPagefile','private']]
 kernel=c.windll.kernel32;kernel.OpenProcess.restype=c.c_void_p
@@ -35,8 +46,8 @@ def title(pid):
         return True
     c.windll.user32.EnumWindows(cbtype(visit),0);return result
 with (out/'stdout.log').open('w') as stdout,(out/'stderr.log').open('w') as stderr,(out/'samples.jsonl').open('w') as samples:
-    if args.mode=='neutral':cmd=[str(binary),'--play-qvm-smoke',str(root/'build/baseq3/pak0.pk3'),'maps/q3dm1.bsp',str(root/'build/reference/qvms'),str(args.frames)]
-    else:cmd=[str(binary),str(root/'build/baseq3/pak0.pk3'),str(root/'build/reference/qvms'),args.mode,str(args.frames)]
+    if args.mode=='neutral':cmd=[str(binary),'--play-qvm-smoke',str(archive),'maps/'+args.map+'.bsp',str(qvms),str(args.frames)]
+    else:cmd=[str(binary),str(archive),str(qvms),args.mode,str(args.frames),args.map,str(int(args.singleplayer)),str(args.fixed_step_ms)]
     process=subprocess.Popen(cmd,cwd=root,stdout=stdout,stderr=stderr)
     handle=kernel.OpenProcess(0x410,False,process.pid);started=time.monotonic();last=0
     records=0;peak_private=0;first_warm=None;final=None;timed_out=False
@@ -65,7 +76,7 @@ with (out/'stdout.log').open('w') as stdout,(out/'stderr.log').open('w') as stde
     work_max_ms=float(loop_match[1]) if loop_match else None
     latency_passed=args.max_work_ms is None or (work_max_ms is not None and work_max_ms<=args.max_work_ms)
     completed=not timed_out and process.returncode==0 and completed_frames==args.frames
-    report={'completed':completed,'binary_sha256':binary_hash,'mode':args.mode,'requested_frames':args.frames,'completed_frames':completed_frames,'returncode':process.returncode,'timed_out':timed_out,'elapsed_seconds':time.monotonic()-started,'samples':records,'peak_private_mb':peak_private,'first_warm':first_warm,'final':final,'scope':'Process-private/working memory and smoothed title FPS; inspect raw samples and replay output, not a leak or FPS acceptance assertion.'}
+    report={'completed':completed,'binary_sha256':binary_hash,'archive':str(archive),'mode':args.mode,'map':args.map,'singleplayer':args.singleplayer,'fixed_step_ms':args.fixed_step_ms,'requested_frames':args.frames,'completed_frames':completed_frames,'returncode':process.returncode,'timed_out':timed_out,'elapsed_seconds':time.monotonic()-started,'samples':records,'peak_private_mb':peak_private,'first_warm':first_warm,'final':final,'scope':'Process-private/working memory and smoothed title FPS; inspect raw samples and replay output, not a leak or FPS acceptance assertion.'}
     (out/'memory.json').write_text(json.dumps(report,indent=2)+'\n')
     if args.max_work_ms is not None:
         report['latency_acceptance']={'max_work_ms':args.max_work_ms,'measured_work_max_ms':work_max_ms,'passed':latency_passed}

@@ -377,6 +377,8 @@ extern function uploadMaterialTextureNative(slot as i32,rgba as ptr,width as i32
 /// @param picmip Requested power-of-two texture size reduction.
 /// @param mode Filter index 0..5 corresponding to the GL_NEAREST/GL_LINEAR and mipmap combinations.
 extern function setTextureSettingsNative(picmip as i32,mode as i32) from "playable_window.dll" symbol "playable_window_set_texture_settings" returns void
+/// Selects hardware anisotropic filtering for mipmapped world and model textures; unsupported drivers use 1x.
+extern function setAnisotropyNative(level as i32) from "playable_window.dll" symbol "playable_window_set_anisotropy" returns void
 /// Releases the pixels and native renderer resources associated with a texture slot.
 /// @param slot Texture slot selected by the native renderer.
 extern function releaseTextureNative(slot as i32) from "playable_window.dll" symbol "playable_window_release_texture" returns void
@@ -962,6 +964,9 @@ function setTextureSettings(picmip,textureMode)
   for index=0 to len(modes)-1 if stringEqualsIgnoreCaseAscii(textureMode,modes[index]) then mode=index;break end if end for
   setTextureSettingsNative(picmip,mode)
 end function
+
+/// Applies a bounded anisotropic filtering request to the active hardware renderer.
+function setAnisotropy(level) setAnisotropyNative(level);return void end function
 /// Returns `void` from `mq3.platform.playable_window.releaseTexture`.
 /// @param slot Value forwarded as `slot` to `mq3.platform.playable_window.releaseTextureNative`.
 function releaseTexture(slot) releaseTextureNative(slot);return void end function

@@ -373,7 +373,21 @@ function drawProductiveConsole(media,background,matchState,width,height,now)
     field=drawConsoleField(media,view.solid.input,scaleX,scaleY);if field is error then return field end if;return baseMatchDisplay.flushGlyphBatch(media)
   else if view.mode=="notify" then
     begun=baseMatchDisplay.beginGlyphBatch(media);if begun is error then return begun end if
-    for each line in view.notify.lines for each glyph in line.glyphs drawn=drawConsoleGlyph(media,glyph,scaleX,scaleY);if drawn is error then return drawn end if end for end for
+    for each line in view.notify.lines
+      isChat=false
+      for each message in runtime.chatMessages
+        if line.text==message.text and now-message.time>=0 and now-message.time<=clientConsole.CHAT_OVERLAY_MSEC then isChat=true;break end if
+      end for
+      if not isChat then for each glyph in line.glyphs drawn=drawConsoleGlyph(media,glyph,scaleX,scaleY);if drawn is error then return drawn end if end for end if
+    end for
+    chatRow=0
+    for each message in runtime.chatMessages
+      age=now-message.time
+      if age>=0 and age<=clientConsole.CHAT_OVERLAY_MSEC then
+        drawn=baseMatchDisplay.appendString(media,message.text,8,72+chatRow*16,8,16,scaleX,scaleY,255,255,255,true);if drawn is error then return drawn end if
+        chatRow=chatRow+1
+      end if
+    end for
     field=drawConsoleField(media,view.notify.chat,scaleX,scaleY);if field is error then return field end if;return baseMatchDisplay.flushGlyphBatch(media)
   end if
   return true

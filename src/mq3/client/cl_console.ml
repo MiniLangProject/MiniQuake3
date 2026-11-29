@@ -11,6 +11,10 @@ import std.ds.list as lists
 
 /// Number of recent console-line timestamps retained for notification fading.
 const NUM_CON_TIMES=4
+/// Maximum number of chat messages retained for the in-game overlay.
+const CHAT_OVERLAY_LINES=4
+/// Chat remains visible longer than the short general console notify window.
+const CHAT_OVERLAY_MSEC=8000
 /// Capacity of the console scrollback text buffer.
 const CON_TEXTSIZE=32768
 /// Fallback console width setting used when constructing the native client simulation or effect
@@ -181,6 +185,14 @@ struct State
   /// When constructing this record, `create` supplies an empty list for this member. Used by `Con_Init`
   /// during subsequent processing.
   commands
+  /// Recent server chat messages, kept independently of general console prints.
+  chatMessages
+end struct
+
+/// A bounded chat message displayed over active gameplay.
+struct ChatMessage
+  text
+  time
 end struct
 
 /// Creates a `mq3.client.cl_console.Services` record. Assigns `context` from `context`.
@@ -199,7 +211,23 @@ function blankText() return array(CON_TEXTSIZE,whiteCell()) end function
 /// @param host host record passed to the engine client console helper calls.
 function create(consoleInput,host)
   if consoleInput==void then consoleInput=clConsoleInput.create(DEFAULT_CONSOLE_WIDTH,clConsoleInput.services(void)) end if
-  state=State(false,blankText(),0,0,0,0,0,0.0,0.0,0.0,0,[0,0,0,0],[1.0,1.0,1.0,1.0],3.0,3.0,0,0,false,CA_DISCONNECTED,consoleInput.catcher,0,false,true,consoleInput,host,[]);consoleInput.consoleRuntime=state;return state
+  state=State(false,blankText(),0,0,0,0,0,0.0,0.0,0.0,0,[0,0,0,0],[1.0,1.0,1.0,1.0],3.0,3.0,0,0,false,CA_DISCONNECTED,consoleInput.catcher,0,false,true,consoleInput,host,[],[]);consoleInput.consoleRuntime=state;return state
+end function
+
+/// Retain the latest four server chats without allowing control characters to alter the overlay.
+function recordChat(state,text,now)
+  if state==void or typeof(text)!="string" then return false end if
+  raw=bytes(text);visible=[]
+  for each ch in raw
+    if ch>=32 and ch!=127 then visible=visible+[ch] end if
+    if len(visible)>=76 then break end if
+  end for
+  if len(visible)==0 then return false end if
+  if len(state.chatMessages)>=CHAT_OVERLAY_LINES then
+    state.chatMessages=[state.chatMessages[1],state.chatMessages[2],state.chatMessages[3]]
+  end if
+  state.chatMessages=state.chatMessages+[ChatMessage(decode(bytes(visible)),now)]
+  return true
 end function
 /// Updates `state.keyCatchers`, `state.consoleInput.catcher` during engine client console `setCatcher`.
 /// @param state Mutable engine client console record/storage; this routine assigns `state.keyCatchers`, `state.consoleInput.catcher`.

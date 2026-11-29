@@ -2070,6 +2070,11 @@ PLAYABLE_API void playable_window_set_texture_settings(int picmip, int mode) {
     hardwareSetTextureMode(mode);
 }
 
+/* Improves oblique mipmapped surfaces when the current GL driver supports it. */
+PLAYABLE_API void playable_window_set_anisotropy(int level) {
+    hardwareSetAnisotropy(level);
+}
+
 PLAYABLE_API void playable_window_release_texture(int slot) {
     playableTexture *texture;
     if (slot < 0 || slot >= PLAYABLE_TEXTURE_SLOTS) return;
