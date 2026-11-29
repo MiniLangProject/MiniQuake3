@@ -92,16 +92,18 @@ function frame(clock,realtime)
   return FrameTime(draw,clock.state.serverTime)
 end function
 
-/// Present a local match one 50-ms server tick behind its newest snapshot so
-/// the original Cgame can interpolate other players between two snapshots.
-/// User commands and server simulation still use the current host clock.
+/// Present a local match 75 ms behind host time so the original Cgame can
+/// interpolate other players without repeatedly reaching the newest snapshot
+/// before the worker publishes its next 50-ms tick. This adds 25 ms of visual
+/// delay compared with a one-tick buffer. User commands and server simulation
+/// still use the current host clock.
 function frameLocal(clock,realtime)
   value=frame(clock,realtime);if value is error then return value end if
   if not value.draw then return FrameTime(false,clock.lastLocalServerTime) end if
   // Local server and input timestamps share the same domain. The ordinary
   // network delta already drifts behind realtime, so subtract from the host
   // clock directly and keep the next snapshot available to Cgame.
-  delayed=realtime-50;if delayed<clock.initialServerTime then delayed=clock.initialServerTime end if
+  delayed=realtime-75;if delayed<clock.initialServerTime then delayed=clock.initialServerTime end if
   newest=clock.state.snapServerTime-1;if newest<clock.initialServerTime then newest=clock.initialServerTime end if
   if delayed>newest then delayed=newest end if
   clock.lastLocalServerTime=delayed

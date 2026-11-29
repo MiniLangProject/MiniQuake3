@@ -855,10 +855,19 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
       if changedMode is error then
         match.emitPrint(state.context,"Could not apply video settings.\n")
       else
-        if mode.picmip!=changedMode.picmip then
-          uploaded=worldBatch.uploadMaterials(worldCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
-          uploaded=sceneBatch.upload(qvmCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
-        end if
+        // apply creates a new GL context; every static texture slot must be
+        // restored even if the picmip value did not change.
+        uploaded=worldBatch.uploadMaterials(worldCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
+        uploaded=sceneBatch.upload(qvmCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
+        uploaded=qvm2d.upload(hudCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
+        uploaded=consoleBackground.upload(consoleBackgroundMedia);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
+        uploaded=baseMatchDisplay.upload(consoleMedia);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
+        if skyCatalog!=void then uploaded=playableSky.upload(skyCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if end if
+        if fogCatalog!=void then uploaded=playableFog.upload(fogCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if end if
+        if dlightCatalog!=void then uploaded=dynamicLights.upload(dlightCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if end if
+        if flareCatalog!=void then uploaded=flares.upload(flareCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if end if
+        uploaded=uploadLightmaps(map);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
+        window.setTitle(fpsTitle.initialTitle(titleState))
         mode=changedMode;worldConfig.width=mode.width;worldConfig.height=mode.height
         patchError=subdivisionsVariable.value;if patchError<1.0 then patchError=1.0 end if;if patchError>64.0 then patchError=64.0 end if
         patchError=numeric.f32(patchError)

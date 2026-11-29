@@ -93,7 +93,13 @@ function runMenu(archive,bootstrapMap,qvmRoot,session,openLevelSelect)
     toggleFullscreen=window.takeVideoRestart()
     if session.videoRestart or toggleFullscreen then
       session.videoRestart=false;updatedMode=try(desktopVideo.apply(state.context.cvars,toggleFullscreen))
-      if not (updatedMode is error) then mode=updatedMode;session.videoWidth=mode.width;session.videoHeight=mode.height else match.emitPrint(state.context,"Could not apply video settings.\n") end if
+      if not (updatedMode is error) then
+        mode=updatedMode;session.videoWidth=mode.width;session.videoHeight=mode.height
+        // apply creates a fresh GL context, so the old texture names no longer
+        // refer to the decoded menu images even when the mode is unchanged.
+        uploaded=qvm2d.upload(catalog);if uploaded is error then audioOutput.shutdown();qvm2d.release(catalog);window.shutdown();match.shutdown(state);return uploaded end if
+        window.setTitle("MiniQuake3 | Quake III Arena Main Menu")
+      else match.emitPrint(state.context,"Could not apply video settings.\n") end if
     end if
     reset=localQvmUi.resetFrameCommands(state);if reset is error then audioOutput.shutdown();qvm2d.release(catalog);window.shutdown();match.shutdown(state);return reset end if
     frame=uiSession.frameQueued(ui,now,nativeEvents);if frame is error then audioOutput.shutdown();qvm2d.release(catalog);window.shutdown();match.shutdown(state);return frame end if

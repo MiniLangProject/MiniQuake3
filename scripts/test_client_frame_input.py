@@ -34,14 +34,16 @@ def write_app_input_module(out: Path) -> Path:
                       bridge + "\n" + functions + failure + "\n" + draw,
                       encoding="utf-8", newline="\n")
     loop = text.split("while not window.shouldClose() and not quitRequested and (maxFrames<0 or frames<maxFrames)", 1)[1]
-    server_loop = re.search(r"while[^\n]*\bsimulationTime\+50<=serverTime\b[^\n]*\n(.*?)\bend while\b", loop, re.S)
-    if server_loop is None:
+    server_loop = re.search(r"while not paused and nextSimulationTime\+50<=serverTime and steps<4\b(.*?)\bend while\b", loop, re.S)
+    if server_loop is None or "steps=steps+1" not in server_loop.group(1):
         raise RuntimeError("productive 20Hz server loop not found")
     server = server_loop.group(1)
     if "frameInput.finish(" in server or "submitUsercmd" in server:
-        raise RuntimeError("local command generation regressed into the20Hz server loop")
+        raise RuntimeError("local command generation regressed into the 20Hz server loop")
     if loop.index("frameInput.finish(") > loop.index("drawnFrame=drawFrame("):
         raise RuntimeError("CL_SendCmd must precede CL_SetCGameTime/drawFrame")
+    if loop.index("drawnFrame=drawFrame(") > loop.index("localServerWorker.submit("):
+        raise RuntimeError("local worker must start after Cgame has prepared its render packet")
     if ("cmdTime=serverTime" not in loop or
             "if source!=void then cmdTime=frameInput.commandTime(" not in loop):
         raise RuntimeError("local host-time or remote Cgame-time command policy changed")

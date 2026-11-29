@@ -20,11 +20,31 @@ function main(args)
   count=count+req(not value.state.newSnapshots,"new snapshot consumed")
   local=clock.create(1000,1,1000);started=clock.frameLocal(local,1000)
   count=count+req(started.draw and started.serverTime==1000,"local presentation stays at first snapshot during startup")
-  clock.publishSnapshot(local,2,1050,0);interpolated=clock.frameLocal(local,1060)
+  clock.publishSnapshot(local,2,1050,0);interpolated=clock.frameLocal(local,1080)
   count=count+req(interpolated.draw and interpolated.serverTime>1000 and interpolated.serverTime<1050,"local presentation remains between available snapshots")
+  count=count+req(interpolated.serverTime==1005,"local presentation retains margin before next worker snapshot")
   count=count+req(local.state.serverTime>interpolated.serverTime,"local input clock stays current while presentation is delayed")
-  clock.setPaused(local,true,true,true);held=clock.frameLocal(local,1110)
+  clock.setPaused(local,true,true,true);held=clock.frameLocal(local,1130)
   count=count+req(not held.draw and held.serverTime==interpolated.serverTime,"local presentation stays fixed while paused")
+  regular=clock.create(1000,1,1000);regularLast=1000;regularSnapshot=1000;regularSequence=1;regularSteps=true
+  for frameIndex=1 to 60
+    now=1000+frameIndex*16
+    while regularSnapshot+50<=now-16 regularSnapshot=regularSnapshot+50;regularSequence=regularSequence+1;clock.publishSnapshot(regular,regularSequence,regularSnapshot,0) end while
+    current=clock.frameLocal(regular,now)
+    if frameIndex>=6 and current.serverTime-regularLast!=16 then regularSteps=false end if
+    regularLast=current.serverTime
+  end for
+  count=count+req(regularSteps,"local interpolation advances evenly across worker snapshot boundaries")
+  irregular=clock.create(1000,1,1000);irregularNow=1000;irregularLast=1000;irregularSnapshot=1000;irregularSequence=1;irregularSteps=true
+  for frameIndex=1 to 60
+    step=8;if frameIndex%4==0 then step=24 end if
+    next=irregularNow+step
+    while irregularSnapshot+50<=irregularNow irregularSnapshot=irregularSnapshot+50;irregularSequence=irregularSequence+1;clock.publishSnapshot(irregular,irregularSequence,irregularSnapshot,0) end while
+    current=clock.frameLocal(irregular,next)
+    if frameIndex>=9 and current.serverTime-irregularLast!=step then irregularSteps=false end if
+    irregularLast=current.serverTime;irregularNow=next
+  end for
+  count=count+req(irregularSteps,"local interpolation follows irregular 8/24-ms display frames")
   count=count+req(try(clock.publishSnapshot(value,9,1049,0)) is error,"server-time rollback rejected")
   value=clock.create(1000,1,1000);clock.frame(value,1000);clock.setTimeNudge(value,99);nudged=clock.frame(value,1050)
   count=count+req(nudged.serverTime==1020,"positive time nudge clamps at thirty")

@@ -44,6 +44,11 @@ def find_window(pid: int, matches) -> int:
     return windows[0] if windows else 0
 
 
+def find_window_state(pid: int, matches, matches_state) -> int:
+    hwnd = find_window(pid, matches)
+    return hwnd if hwnd and matches_state(hwnd) else 0
+
+
 def wait_for(process, condition, description):
     deadline = time.monotonic() + 25
     while time.monotonic() < deadline and process.poll() is None:
@@ -84,12 +89,15 @@ def launch(package: Path, log_path: Path, matches):
         try:
             hwnd = wait_for(process, lambda: find_window(process.pid, matches), "Retail game window")
             yield process, hwnd
-            post(hwnd, 0x0010)  # WM_CLOSE
+            current = find_window(process.pid, lambda title: bool(title))
+            if current:
+                post(current, 0x0010)  # WM_CLOSE on the current video HWND
             assert process.wait(timeout=15) == 0
         finally:
             if process.poll() is None:
-                if hwnd:
-                    user32.PostMessageW(hwnd, 0x0010, 0, 0)
+                current = find_window(process.pid, lambda title: bool(title))
+                if current:
+                    user32.PostMessageW(current, 0x0010, 0, 0)
                 try:
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
@@ -116,10 +124,13 @@ def main() -> None:
             assert client_size(hwnd) == (800, 600), client_size(hwnd)
             assert not fullscreen(hwnd)
             post(hwnd, 0x0104, 0x0D, 1 << 29)  # WM_SYSKEYDOWN, Alt+Enter
-            wait_for(process, lambda: fullscreen(hwnd), "enter fullscreen on the same HWND")
-            post(hwnd, 0x0104, 0x0D, 1 << 29)
-            wait_for(process, lambda: not fullscreen(hwnd) and client_size(hwnd) == (800, 600),
-                     "restore 800x600 windowed mode")
+            fullscreen_hwnd = wait_for(process, lambda: find_window_state(process.pid,
+                lambda title: title == MAIN_MENU, fullscreen), "enter fullscreen")
+            post(fullscreen_hwnd, 0x0104, 0x0D, 1 << 29)
+            wait_for(process, lambda: find_window_state(process.pid,
+                lambda title: title == MAIN_MENU,
+                lambda candidate: not fullscreen(candidate) and client_size(candidate) == (800, 600)),
+                "restore 800x600 windowed mode")
         assert 'seta r_fullscreen "0"' in config.read_text(encoding="utf-8")
 
         autoexec = package / "baseq3/autoexec.cfg"
@@ -130,13 +141,14 @@ def main() -> None:
         with launch(package, build / "desktop-video-match-retail.log", in_match) as (process, hwnd):
             assert client_size(hwnd) == (800, 600), client_size(hwnd)
             press(hwnd, 0x77)  # F8 runs a normal command-buffer binding.
-            wait_for(process, lambda: client_size(hwnd) == (1024, 768), "live in-match vid_restart")
-            assert find_window(process.pid, in_match) == hwnd
-            press(hwnd, 0x78)  # F9 returns from the match to the main menu.
-            wait_for(process, lambda: find_window(process.pid, lambda title: title == MAIN_MENU) == hwnd,
-                     "return to the main menu on the same HWND")
+            resized_hwnd = wait_for(process, lambda: find_window_state(process.pid,
+                in_match, lambda candidate: client_size(candidate) == (1024, 768)),
+                "live in-match vid_restart")
+            press(resized_hwnd, 0x78)  # F9 returns from the match to the main menu.
+            wait_for(process, lambda: find_window(process.pid, lambda title: title == MAIN_MENU),
+                     "return to the main menu")
         assert 'seta r_mode "6"' in config.read_text(encoding="utf-8")
-    print("PASS: Retail main menu and match, 800x600 to 1024x768, live Alt+Enter and clean close")
+    print("PASS: Retail main menu and match, 800x600 to 1024x768, live Alt+Enter and clean close across video restarts")
 
 
 if __name__ == "__main__":

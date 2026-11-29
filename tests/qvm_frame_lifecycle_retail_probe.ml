@@ -65,10 +65,10 @@ function main(args)
     simulated=match.runFrame(state,now);if simulated is error then return simulated end if
     snap=match.snapshotProductive(state,0);if snap is error then return snap end if
     begun=match.beginRendererFrame(state);if begun is error then return begun end if
-    checked=require(len(state.context.scene.entities)==0 and len(state.context.renderViews)==0 and state.context.renderQueue.used==0,"BeginFrame resets per-frame capacities before any subscene");if checked is error then return checked end if
+    checked=require(state.context.scene.entities.len()==0 and len(state.context.renderViews)==0 and state.context.renderQueue.used==0,"BeginFrame resets per-frame capacities before any subscene");if checked is error then return checked end if
     drawn=match.drawCgameProductiveInFrame(state,now);if drawn is error then return drawn end if
-    entities=len(state.context.scene.entities);cumulative=cumulative+entities;if entities>maxFrameEntities then maxFrameEntities=entities end if
-    checked=require(entities>0 and entities<scene.ENTITYNUM_WORLD and len(state.context.renderViews)==3,"world plus 3D-head and armor subscenes survive every frame");if checked is error then return checked end if
+    entities=state.context.scene.entities.len();cumulative=cumulative+entities;if entities>maxFrameEntities then maxFrameEntities=entities end if
+    checked=require(entities>0 and entities<scene.ENTITYNUM_WORLD and len(state.context.renderViews)==3,"world plus 3D-head and armor subscenes survive every frame at "+str(frame)+" views="+str(len(state.context.renderViews))+" entities="+str(entities));if checked is error then return checked end if
     finalModels=0;weapon=false;hudModels=0
     for each view in state.context.renderViews
       count=modelCount(view.scene.entities);finalModels=finalModels+count
@@ -107,8 +107,8 @@ function main(args)
     begun=uiBridge.resetFrameCommands(state);if begun is error then return begun end if
     refreshed=match.refreshUi(state,3000+frame*16);if refreshed is error then return refreshed end if
     uiModels=0;for each view in state.context.renderViews uiModels=uiModels+modelCount(view.scene.entities) end for
-    checked=require(uiModels>=5 and len(state.context.scene.entities)<32 and len(state.context.renderQueue.commands)>0,"UI-only player preview retains fresh bounded scene and commands");if checked is error then return checked end if
-    uiCumulative=uiCumulative+len(state.context.scene.entities);state.context.soundCommands=[]
+    checked=require(uiModels>=5 and state.context.scene.entities.len()<32 and len(state.context.renderQueue.commands)>0,"UI-only player preview retains fresh bounded scene and commands");if checked is error then return checked end if
+    uiCumulative=uiCumulative+state.context.scene.entities.len();state.context.soundCommands=[]
   end for
   checked=require(uiCumulative>scene.ENTITYNUM_WORLD and len(state.context.errors)==0,"UI-only preview also exceeds cumulative arena capacity without disappearing");if checked is error then return checked end if
   print("PASS: Retail renderer lifecycle cgameFrames=120 cumulativeEntities="+str(cumulative)+" maxFrameEntities="+str(maxFrameEntities)+" finalModels="+str(finalModels)+" texturedTriangles="+str(catalog.resolvedTriangles)+" uiFrames=240 uiEntities="+str(uiCumulative)+" uiModels="+str(uiModels)+" texturedCrashLodSurfaces="+str(skinned))

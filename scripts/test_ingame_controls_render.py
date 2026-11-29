@@ -54,7 +54,9 @@ REPLAY_PRESENT = """    if created!=void and (created.buttons&1)!=0 then replayA
     if replayMainView!=void then
       replayCamera=replayMainView.refdef.vieworg;if replayLastCamera==void or replayCamera!=replayLastCamera then replayCameraChanges=replayCameraChanges+1;replayLastCamera=[replayCamera[0],replayCamera[1],replayCamera[2]] end if
       replayLag=replayRenderedSnapshotTime-replayMainView.refdef.time
-      if replayLag>=0 and replayLag<=50 then replayInterpolatedFrames=replayInterpolatedFrames+1 end if
+      // Local Cgame now keeps a 75 ms presentation reserve. Count bounded
+      // snapshot history rather than assuming the newest 50 ms pair only.
+      if replayLag>=0 and replayLag<=75 then replayInterpolatedFrames=replayInterpolatedFrames+1 end if
       if replayLag<replayLagMinimum then replayLagMinimum=replayLag end if
       if replayLag>replayLagMaximum then replayLagMaximum=replayLag end if
       if frames==16 or frames==100 or frames==500 then print "REPLAY clock frame="+str(frames)+" host="+str(serverTime)+" snapshot="+str(replayRenderedSnapshotTime)+" cgame="+str(replayMainView.refdef.time)+" lag="+str(replayLag) end if
