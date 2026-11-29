@@ -851,15 +851,18 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
       if demoPlaying and source.transport.completed and demoTime>state.context.latestSnapshot.serverTime then session.action="menu";break end if
     end if
     state.context.now=serverTime
-    cmdTime=frameInput.commandTime(frameState,clientClock.state.serverTime,clientClock.state.connectionState==8)
+    // Local ClientThink runs immediately in this frame. Using the preceding
+    // Cgame time would defer a long frame's movement until the next draw.
+    cmdTime=serverTime
+    if source!=void then cmdTime=frameInput.commandTime(frameState,clientClock.state.serverTime,clientClock.state.connectionState==8) end if
     created=frameInput.finish(frameState,plan,cmdTime,match.cgameUserCmdValue(state),match.cgameSensitivity(state),match.keyCatcher(state),match.anyKeyDown(state));if created is error then window.shutdown();match.shutdown(state);return created end if
     if source==void then
       if created!=void then submitted=match.submitUsercmdAtHostTime(state,0,created,serverTime);if submitted is error then window.shutdown();match.shutdown(state);return submitted end if end if
     else if not demoPlaying then
       sent=try(sendStreamFrame(state,source,created,serverTime));if sent is error then streamFailure=sent;break end if
     end if
-    // Original CL_SendCmd precedes CL_SetCGameTime: the command uses the
-    // preceding CG server time; drawFrame advances CG time without fabrication.
+    // Remote CL_SendCmd still precedes CL_SetCGameTime and uses the previous
+    // Cgame server time; local commands use the current host time above.
     afterGame=window.milliseconds();gameMs=gameMs+afterGame-startedAt
     // Original SCR_DrawScreenField suppresses the game beneath fullscreen UI
     // (Setup/Controls), but keeps it behind the translucent ingame menu.

@@ -22,7 +22,8 @@ def write_app_input_module(out: Path) -> Path:
                line.rsplit(" as ", 1)[-1] in {"match", "frameInput", "cgameVm", "uiSession", "consoleInput", "window", "cgameClock"}]
     if len(imports) != 7:
         raise RuntimeError("productive app input dependencies changed")
-    bridge = next(line for line in text.splitlines() if line.startswith("struct ClientInputBridge "))
+    bridge_start = text.index("struct ClientInputBridge\n")
+    bridge = text[bridge_start:text.index("end struct", bridge_start) + len("end struct")]
     functions = text[text.index("function queueExpandedInput("):text.index("function consoleColor(")]
     draw = text[text.index("function drawFrame("):text.index("function uploadLightmaps(")]
     failure = next(line for line in text.splitlines() if line.startswith("function fail("))
@@ -41,6 +42,9 @@ def write_app_input_module(out: Path) -> Path:
         raise RuntimeError("local command generation regressed into the20Hz server loop")
     if loop.index("frameInput.finish(") > loop.index("drawnFrame=drawFrame("):
         raise RuntimeError("CL_SendCmd must precede CL_SetCGameTime/drawFrame")
+    if ("cmdTime=serverTime" not in loop or
+            "if source!=void then cmdTime=frameInput.commandTime(" not in loop):
+        raise RuntimeError("local host-time or remote Cgame-time command policy changed")
     if 'state.context.soundCommands=[]' in draw:
         raise RuntimeError("Cgame draw discards early UI input sounds")
     if ("uiTime=simulationStart+frameTiming.elapsed(realStart,startedAt)" not in loop or
@@ -136,7 +140,7 @@ def main() -> None:
                  ("contracts", "routing_contracts", "oracle", "retail_probe"))]
     report = {"passed": True, "contracts": 95, "routing_contracts": 29,
               "original_c_records": len(native.splitlines()), "retail": retail,
-              "scope": "One command/ClientThink per client frame;20Hz authoritative snapshots; previous CG command time; real4ms Cgame camera; subtick input; teleport deltas; local/bot ring separation; ordered UI/console/cgame routing; early UI sounds; delegated zoom forced release;12 live Controls cvars;unsigned16 values in32-bit VM usercmd angles.",
+              "scope": "One command/ClientThink per client frame;20Hz authoritative snapshots; current host time for local commands and previous CG time for remote commands; irregular 8/24ms local camera cadence; real4ms Cgame view angles; subtick input; teleport deltas; local/bot ring separation; ordered UI/console/cgame routing; early UI sounds; delegated zoom forced release;12 live Controls cvars;unsigned16 values in32-bit VM usercmd angles.",
               "remaining": "Full native pause lifecycle, non-default joystick devices and complete online protocol/gameplay acceptance remain separate integration gates.",
               "sources": {str(path.relative_to(ROOT)).replace("\\", "/"): sha(path) for path in sources}}
     (out / "result.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

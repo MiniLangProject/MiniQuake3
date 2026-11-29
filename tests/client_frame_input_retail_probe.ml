@@ -44,14 +44,18 @@ function draftServerTick(host)
   if host.match.context.commandNumber!=before or host.counts.local!=beforeThink then return error(7698,"server tick duplicated local command or Think") end if
   host.ticks=host.ticks+1;return draftSnapshot(host)
 end function
-function draftClientFrame(host,mouse,tap)
-  host.realTime=host.realTime+4
+function draftClientFrameWithMsec(host,frameMsec,mouse,tap)
+  host.realTime=host.realTime+frameMsec
   while host.serverTime+50<=host.realTime value=draftServerTick(host);if value is error then return value end if end while
   state=host.match;before=state.context.commandNumber;beforeThink=host.counts.local
   plan=frame.prepare(host.client,host.realTime,before,7,true,false,false)
-  if mouse!=false then dx=1;dy=0;if typeof(mouse)=="array" then dx=mouse[0];dy=mouse[1] end if;frame.applyBound(host.client,plan,host.realTime,3,dx,dy,"",0) end if
+  if mouse=="forward" then frame.applyBound(host.client,plan,host.realTime,1,119,1,"+forward",0)
+  else if mouse=="forward-off" then frame.applyBound(host.client,plan,host.realTime,1,119,0,"+forward",0)
+  else if mouse!=false then dx=1;dy=0;if typeof(mouse)=="array" then dx=mouse[0];dy=mouse[1] end if;frame.applyBound(host.client,plan,host.realTime,3,dx,dy,"",0) end if
   if tap then frame.applyBound(host.client,plan,host.realTime-3,1,178,1,"+attack",0);frame.applyBound(host.client,plan,host.realTime-1,1,178,0,"+attack",0) end if
-  cmdTime=frame.commandTime(host.client,host.clock.state.serverTime,host.clock.state.connectionState==8)
+  // A direct local ClientThink consumes this command now. Remote sessions
+  // retain the previous Cgame timestamp in the productive app loop.
+  cmdTime=host.realTime
   command=frame.finish(host.client,plan,cmdTime,match.cgameUserCmdValue(state),match.cgameSensitivity(state),match.keyCatcher(state),events.anyDown(host.client.input))
   if command is error then return command end if
   host.counts.expectedHost=host.realTime;submitted=match.submitUsercmdAtHostTime(state,0,command,host.realTime);host.counts.expectedHost=-1;if submitted is error then return submitted end if
@@ -62,6 +66,7 @@ function draftClientFrame(host,mouse,tap)
   drawn=match.drawCgameProductive(state,timed.serverTime);if drawn is error then return drawn end if
   host.view=draftView(state);host.lastCommand=command;host.clientFrames=host.clientFrames+1;state.context.soundCommands=[];return true
 end function
+function draftClientFrame(host,mouse,tap) return draftClientFrameWithMsec(host,4,mouse,tap) end function
 function draftGamePs(state,client) return playerstate.load(state.game.slot.machine.data,state.context.gameClients+client*state.context.clientStride) end function
 function main(args)
   checked=0
@@ -75,6 +80,20 @@ function main(args)
   client=frame.create(state.context.latestSnapshot.playerState.viewangles,state.context.latestSnapshot.playerState.delta_angles,1100,1100)
   host=Host(state,client,clockState,1100,1100,0,0,0,0,void,void,counts)
   for index=1 to 6 value=draftClientFrame(host,false,false);if value is error then return value end if end for
+  cadenceSamples=0;cadenceMaxError=0.0;previousOrigin=void
+  for index=1 to 40
+    msec=8;if index%4==0 then msec=24 end if
+    value=draftClientFrameWithMsec(host,msec,"forward",false);if value is error then return value end if
+    currentOrigin=host.view.refdef.vieworg
+    if index>20 then
+      dx=currentOrigin[0]-previousOrigin[0];dy=currentOrigin[1]-previousOrigin[1]
+      distance=math.VectorLength([dx,dy,0.0]);difference=distance-0.32*msec;if difference<0.0 then difference=0.0-difference end if
+      if difference>cadenceMaxError then cadenceMaxError=difference end if;cadenceSamples=cadenceSamples+1
+    end if
+    previousOrigin=currentOrigin
+  end for
+  checked=checked+draftRequire(cadenceSamples==20 and cadenceMaxError<0.3,"local camera follows irregular 8/24ms display frames without delayed catch-up steps")
+  value=draftClientFrame(host,"forward-off",false);if value is error then return value end if
   beforeAngles=host.lastCommand.angles;beforeView=math.vectoangles(host.view.refdef.viewaxis[0])
   value=draftClientFrame(host,[20,0],false);if value is error then return value end if;afterView=math.vectoangles(host.view.refdef.viewaxis[0])
   checked=checked+draftRequire(host.lastCommand.angles[0]==beforeAngles[0] and host.lastCommand.angles[1]!=beforeAngles[1] and afterView[1]!=beforeView[1],"native horizontal mouse changes actual original Cgame yaw without pitch")
