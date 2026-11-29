@@ -684,6 +684,15 @@ function clearConsoleCommand(commandState,context) runtime=syncConsoleRuntime(co
 /// @param commandState State passed as `state` to `mq3.qcommon.command_buffer.argc`.
 /// @param context Context passed as `context` to `mq3.engine.local_qvm_match.syncConsoleRuntime`.
 function dumpConsoleCommand(commandState,context) runtime=syncConsoleRuntime(context);if runtime==void or commands.argc(commandState)!=2 then return false end if;result=clientConsole.Con_Dump_f(runtime,commands.argv(commandState,1));return not (result is error) end function
+/// Toggles the original Cgame HUD counter through its archived `cg_drawFPS` cvar.
+/// @param commandState Reserved argument; this implementation does not read its value.
+/// @param context Record providing `context.cvars` and the client console.
+function fpsCommand(commandState,context)
+  value=cvar.get(context.cvars,"cg_drawFPS","0",cvar.ARCHIVE)
+  if value.integer==0 then cvar.set(context.cvars,"cg_drawFPS","1");emitPrint(context,"FPS display on\n")
+  else cvar.set(context.cvars,"cg_drawFPS","0");emitPrint(context,"FPS display off\n") end if
+  return true
+end function
 /// Compute engine.local_qvm_match.sectorListCommand as `(serverWorld.SV_SectorList_f(context.spatialScene, emitPrint, context) == 64)`.
 /// @param commandState Reserved argument; this implementation does not read its value.
 /// @param context Record exposing `spatialScene`.
@@ -1790,6 +1799,7 @@ function bootConfiguredNamedModeSettings(archive,map,now,qvmRoot,botsEnabled,map
   if not commands.addContextCommand(context.commandState,"messagemode4",messageMode4Command,context) then return fail("messagemode4 command already registered") end if
   if not commands.addContextCommand(context.commandState,"clear",clearConsoleCommand,context) then return fail("clear command already registered") end if
   if not commands.addContextCommand(context.commandState,"condump",dumpConsoleCommand,context) then return fail("condump command already registered") end if
+  if not commands.addContextCommand(context.commandState,"fps",fpsCommand,context) then return fail("fps command already registered") end if
   if not commands.addContextCommand(context.commandState,"sectorlist",sectorListCommand,context) then return fail("sectorlist command already registered") end if
   context.aasMovement=aasClientMovement.services(context);context.aasMovement.traceFn=aasMovementTrace;context.aasMovement.pointContentsFn=aasPointContents;context.aasMovement.pointAreaFn=aasMovementPointArea;context.aasMovement.pointPresenceFn=aasMovementPointPresence;context.aasMovement.areaContentsFn=aasMovementAreaContents;context.aasMovement.traceAreasFn=aasMovementTraceAreas
   maxClients=serverInit.SV_BoundMaxClients(serverLifecycle,1)

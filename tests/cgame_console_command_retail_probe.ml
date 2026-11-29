@@ -37,6 +37,19 @@ function main(args)
   for each required in ["sizeup","sizedown","+scores","-scores","weapnext","weapon","tell_target","startOrbit","kill","say","callvote"]
     if not hasCommand(state.context.commandState,required) then return error(7698,"missing registered Cgame command "+required) end if
   end for
+  if not hasCommand(state.context.commandState,"fps") then return error(7698,"missing FPS console command") end if
+  initialFps=cvar.get(state.context.cvars,"cg_drawFPS","0",cvar.ARCHIVE).integer
+  enabled=match.executeClientConsole(state,"fps");if enabled is error then return enabled end if
+  if initialFps!=0 or cvar.find(state.context.cvars,"cg_drawFPS").integer!=1 then return error(7698,"fps command did not enable Retail HUD counter") end if
+  disabled=match.executeClientConsole(state,"fps");if disabled is error then return disabled end if
+  if cvar.find(state.context.cvars,"cg_drawFPS").integer!=0 then return error(7698,"fps command did not disable Retail HUD counter") end if
+  offDraw=match.drawCgameProductive(state,3150);if offDraw is error then return offDraw end if
+  offQuads=0;for each command in state.context.renderQueue.commands if command.id==2 then offQuads=offQuads+1 end if end for
+  enabled=match.executeClientConsole(state,"fps");if enabled is error then return enabled end if
+  for sample=0 to 5 drawn=match.drawCgameProductive(state,3150);if drawn is error then return drawn end if end for
+  onQuads=0;for each command in state.context.renderQueue.commands if command.id==2 then onQuads=onQuads+1 end if end for
+  if onQuads<=offQuads then return error(7698,"fps command did not draw Retail HUD glyphs off="+str(offQuads)+" on="+str(onQuads)) end if
+  disabled=match.executeClientConsole(state,"fps");if disabled is error then return disabled end if
   before=cvar.get(state.context.cvars,"cg_viewsize","100",0).integer
   executed=match.executeClientConsole(state,"sizeup");if executed is error then return executed end if
   after=cvar.find(state.context.cvars,"cg_viewsize").integer

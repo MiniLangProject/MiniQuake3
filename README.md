@@ -210,6 +210,10 @@ window if the graphics driver cannot switch to the selected display mode.
 Live mode changes scale the QVM's existing logical viewport to the new surface.
 Controls, archived settings and single-player placement use the local
 `baseq3/q3config.cfg` beside the executable.
+Enter `fps` in the game console to toggle the original Cgame FPS counter in
+the upper-right corner. The setting persists as `cg_drawFPS`.
+For display-synchronized presentation, enter `r_swapInterval 1; vid_restart`.
+Use `r_swapInterval 0; vid_restart` to restore uncapped presentation.
 
 ## Multiplayer, demos and mods
 
