@@ -799,7 +799,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   // were loading.  Rebasing those old native timestamps onto the game clock
   // made them negative after a slow cold start and crashed the input bridge.
   window.inputClear();discardedEvents=window.inputEvents(256);if discardedEvents is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return discardedEvents end if
-  state.context.console=[];quitRequested=false;uploadedSceneSlot=qvmCatalog.nextTextureSlot;uploadedHudTextures=len(hudCatalog.textures);soundAssetCount=len(state.context.assets);simulationMs=0;gameMs=0;cgameMs=0;uiMs=0;geometryMs=0;batchMs=0;renderMs=0;audioMs=0;totalMs=0;pipelineProfile=PipelineProfile(0,0,0);simulationTicks=0;simulationTime=state.context.now;simulationStart=simulationTime;realStart=window.milliseconds()
+  state.context.console=[];quitRequested=false;uploadedSceneSlot=qvmCatalog.nextTextureSlot;uploadedHudTextures=len(hudCatalog.textures);soundAssetCount=len(state.context.assets);simulationMs=0;gameMs=0;cgameMs=0;uiMs=0;geometryMs=0;batchMs=0;renderMs=0;draw3dMs=0;worldDrawMs=0;sceneDrawMs=0;workerWaitMs=0;overlayMs=0;audioMs=0;totalMs=0;pipelineProfile=PipelineProfile(0,0,0);simulationTicks=0;simulationTime=state.context.now;simulationStart=simulationTime;realStart=window.milliseconds()
   previousWall=realStart;hostTime=simulationStart;wasPaused=false;lastSave=realStart
   demoPlaying=source!=void and source.demo
   initialDemoTime=state.context.latestSnapshot.serverTime
@@ -971,9 +971,9 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
       if preparedPortal!=void then
         if (preparedPortal.plan.refdef.flags&1)==0 then
           if skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedPortal.plan.refdef.viewaxis,preparedPortal.target.area,preparedPortal.plan.refdef.time);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if end if
-          drawn=worldBatch.drawMaterialsLitViewport(preparedPortal.world,preparedPortal.target.projection,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.target.area);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
+          worldStartedAt=window.milliseconds();drawn=worldBatch.drawMaterialsLitViewport(preparedPortal.world,preparedPortal.target.projection,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.target.area);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if;worldDrawMs=worldDrawMs+window.milliseconds()-worldStartedAt
         end if
-        drawn=sceneBatch.drawLitViewportShadows(preparedPortal.batch,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.plan.view.mirror);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
+        sceneStartedAt=window.milliseconds();drawn=sceneBatch.drawLitViewportShadows(preparedPortal.batch,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.plan.view.mirror);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if;sceneDrawMs=sceneDrawMs+window.milliseconds()-sceneStartedAt
         drawn=flares.drawViewport(flareCatalog,fogCatalog,preparedPortal.source.scene.dlights,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedViewIndex*2);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
         // Match RB_BeginDrawingView: retain portal color, reset depth, then
         // let the main portal surface mask the recursive image.
@@ -984,15 +984,18 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
         // With a portal, draw it at far depth after the portal/main world so
         // the depth-writing portal surface masks it like the original sky.
         if preparedPortal==void and skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedView.source.refdef.viewaxis,preparedView.target.area,preparedView.source.refdef.time);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if end if
-        drawn=worldBatch.drawMaterialsLitViewport(worldPrepared,preparedView.target.projection,preparedView.source.refdef.time,preparedView.source.scene.dlights,preparedView.target.area);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
+        worldStartedAt=window.milliseconds();drawn=worldBatch.drawMaterialsLitViewport(worldPrepared,preparedView.target.projection,preparedView.source.refdef.time,preparedView.source.scene.dlights,preparedView.target.area);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if;worldDrawMs=worldDrawMs+window.milliseconds()-worldStartedAt
         if preparedPortal!=void and skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedView.source.refdef.viewaxis,preparedView.target.area,preparedView.source.refdef.time);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if end if
       end if
-      drawn=sceneBatch.drawLitViewportShadows(preparedView.batch,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedView.source.scene.dlights,false);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
+      sceneStartedAt=window.milliseconds();drawn=sceneBatch.drawLitViewportShadows(preparedView.batch,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedView.source.scene.dlights,false);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if;sceneDrawMs=sceneDrawMs+window.milliseconds()-sceneStartedAt
       drawn=flares.drawViewport(flareCatalog,fogCatalog,preparedView.source.scene.dlights,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedViewIndex*2+1);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
       preparedViewIndex=preparedViewIndex+1
     end for
+    draw3dMs=draw3dMs+window.milliseconds()-afterBatch
     if serverWorker!=void then
+      waitStartedAt=window.milliseconds()
       completed=localServerWorker.join(serverWorker);if completed is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return completed end if
+      workerWaitMs=workerWaitMs+window.milliseconds()-waitStartedAt
       if completed!=void then
         simulationTime=completed.simulationTime;simulationTicks=simulationTicks+completed.ticks
         if completed.snapshotNumber>=0 then
@@ -1004,10 +1007,12 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
         end if
       end if
     end if
+    overlayStartedAt=window.milliseconds()
     if not uiFullscreen then cinematicDraws=drawCinematics(state,mode);if cinematicDraws is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return cinematicDraws end if end if
     hudTime=view.refdef.time;if uiSession.active(ui) then hudTime=uiTime end if
     drawn=qvm2d.draw(hudCatalog,hudTime);if drawn is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return drawn end if
     drawn=drawProductiveConsole(consoleMedia,consoleBackgroundMedia,state,mode.width,mode.height,uiTime);if drawn is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return drawn end if
+    overlayMs=overlayMs+window.milliseconds()-overlayStartedAt
     window.present();renderMs=renderMs+window.milliseconds()-afterBatch;frames=frames+1
     audioStartedAt=window.milliseconds();audioChunks=0
     while audioChunks<3 and audioOutput.canSubmit()
@@ -1032,6 +1037,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   worldEffects=0;if skyCatalog!=void then worldEffects=worldEffects+1 end if;if fogCatalog!=void then worldEffects=worldEffects+1 end if;if dlightCatalog!=void then worldEffects=worldEffects+1 end if;if flareCatalog!=void and flareCatalog.enabled then worldEffects=worldEffects+1 end if
   print "QVM preview: views="+str(len(state.context.renderViews))+" selected="+str(view.refdef.width)+"x"+str(view.refdef.height)+" models="+str(modelCount)+" triangles="+str(triangleCount)+" textures="+str(len(qvmCatalog.textures))+" hudQuads="+str(hudCatalog.sourceQuads)+" sounds="+str(len(soundCatalog.clips))+" frames="+str(frames)+" worldEffects="+str(worldEffects)
   if frames>0 then print "QVM frame profile: simulation="+str(simulationMs/frames)+"ms (game="+str(gameMs/frames)+" cgame="+str(cgameMs/frames)+" ui="+str(uiMs/frames)+") geometry="+str(geometryMs/frames)+"ms (expand="+str(pipelineProfile.expansion/frames)+" material="+str(pipelineProfile.material/frames)+" sceneBatch="+str(pipelineProfile.batch/frames)+") batch="+str(batchMs/frames)+"ms render="+str(renderMs/frames)+"ms audio="+str(audioMs/frames)+"ms total="+str(totalMs/frames)+"ms ticks="+str(simulationTicks) end if
+  if frames>0 then print "QVM render profile: draw3d="+str(draw3dMs/frames)+"ms (world="+str(worldDrawMs/frames)+" scene="+str(sceneDrawMs/frames)+") workerWait="+str(workerWaitMs/frames)+"ms overlay="+str(overlayMs/frames)+"ms" end if
   if frames>0 then print "QVM batch profile: hud="+str(hudMs/frames)+"ms videoBindings="+str(videoBindMs/frames)+"ms soundApply="+str(soundApplyMs/frames)+"ms textureUploads="+str(textureUploadMs/frames)+"ms" end if
   if frames>0 then print "QVM world profile: select="+str(worldSelectMs/frames)+"ms rebuild="+str(worldRebuildMs/frames)+"ms effects="+str(worldEffectsMs/frames)+"ms portals="+str(portalPrepareMs/frames)+"ms rebuilds="+str(worldRebuildCount)+" portalBatchBuilds="+str(portalCache.builds)+" portalBatchHits="+str(portalCache.hits) end if
   if frames>0 and loopElapsedMs>0 then print "QVM loop profile: elapsed="+str(loopElapsedMs)+"ms fps="+str(frames*1000.0/loopElapsedMs)+" workP50="+str(framePercentile(frameHistogram,frames,50))+"ms workP95="+str(framePercentile(frameHistogram,frames,95))+"ms workP99="+str(framePercentile(frameHistogram,frames,99))+"ms workMax="+str(maximumFrameMs)+"ms" end if

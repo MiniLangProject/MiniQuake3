@@ -223,6 +223,15 @@ function main(args)
       end for
     end for
   end for
+  damagedPass=bulgeSpecularBatch.passes[0];savedCommands=damagedPass.commands.data
+  damagedPass.commands.data=bytes(0);damagedPass.initialized=false
+  rejected=try(worldBatch.drawMaterialsLit(bulgeSpecularBatch,projection,0,[]))
+  damagedPass.commands.data=savedCommands
+  count=count+require(rejected is error,"failed native shader update reaches the world draw caller")
+  savedCount=damagedPass.commands.count;damagedPass.commands.count=0
+  emptyDraw=try(worldBatch.drawMaterialsLit(bulgeSpecularBatch,projection,0,[]))
+  damagedPass.commands.count=savedCount
+  count=count+require(not (emptyDraw is error) and not damagedPass.initialized,"empty retained material pass skips shader update")
   count=count+1
   print("PASS: "+str(count)+" playable world batch contracts")
   return 0
