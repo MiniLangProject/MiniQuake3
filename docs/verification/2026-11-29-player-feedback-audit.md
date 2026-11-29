@@ -1,5 +1,8 @@
 # Spielrückmeldung: Chat, Phobos, Speicher und Grafik
 
+Die Grafik-Tabelle unten dokumentiert den Stand vor der anschließenden
+[Implementierung der fehlenden Optionen](2026-11-29-graphics-options-implementation.md).
+
 ## Chat und FPS
 
 Der Konsoleneingabepfad sendet Text ohne `/` im aktiven Spiel als Chat. Der

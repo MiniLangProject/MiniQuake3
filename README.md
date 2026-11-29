@@ -204,10 +204,23 @@ regenerating the historical manifest with unrelated compiler inputs.
 | Toggle fullscreen | `Alt+Enter` |
 
 Controls provides rebinding and mouse settings, including the default inverted
-vertical axis. Setup → System → Graphics applies Video Mode and Fullscreen
-while the same game window stays open. The runtime uses a borderless fullscreen
-window if the graphics driver cannot switch to the selected display mode.
-Live mode changes scale the QVM's existing logical viewport to the new surface.
+vertical axis. Setup → System → Graphics applies Video Mode, Fullscreen, GL
+Driver, GL Extensions, Color Depth, Lighting, Geometric Detail, Texture Detail,
+Texture Quality and Texture Filter on **Apply**. `vid_restart` recreates the
+OpenGL window so driver and pixel-format changes take effect while decoded
+textures stay cached. The runtime uses a borderless fullscreen window if the
+graphics driver cannot switch to the selected display mode. Live mode changes
+scale the QVM's existing logical viewport to the new surface.
+The legacy `3dfxvgl` driver is loaded when installed; otherwise the game
+returns to system OpenGL and resets `r_glDriver` to `opengl32`. A requested
+16-bit color/depth format may be unavailable on modern GPUs; the selected
+format is reported back in the corresponding Cvars. Disabling GL Extensions
+disables optional renderer features including anisotropic filtering and VBO
+use, while core OpenGL remains available. Lighting switches regular world
+surfaces and common lightmap shader pairs to BSP vertex colors; custom shader
+effects retain their authored stages. Geometric Detail rebuilds curved patch
+geometry from `r_subdivisions`. Texture Quality requests 16-bit RGBA4 or
+32-bit RGBA8 GPU textures.
 Controls, archived settings and single-player placement use the local
 `baseq3/q3config.cfg` beside the executable.
 Enter `/fps` in the active game's console to toggle the original Cgame FPS

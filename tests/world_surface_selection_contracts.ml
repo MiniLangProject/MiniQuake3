@@ -75,6 +75,8 @@ function main(args)
   patchMap=patchFixture();patchReference=render.extractRetainedWithPatchError(patchMap,[0],8192,render.DEFAULT_PATCH_ERROR)
   patchCache=selection.buildCache(patchMap,render.DEFAULT_PATCH_ERROR)
   c=c+require(patchCache.totalTriangleCount==patchReference.triangleCount and len(patchCache.trianglesByFace[0])==len(patchReference.triangles),"patch cache uses complete extracted triangle count")
+  finePatch=selection.buildCacheForPatches(patchMap,1.0,true);coarsePatch=selection.buildCacheForPatches(patchMap,20.0,true)
+  c=c+require(finePatch.totalTriangleCount>coarsePatch.totalTriangleCount,"graphics geometric-detail values change patch tessellation")
   c=c+require(patchCache.trianglesByFace[0][0].vertices[0].position==patchReference.triangles[0].vertices[0].position and patchCache.trianglesByFace[0][len(patchReference.triangles)-1].triangleIndex==patchReference.triangles[len(patchReference.triangles)-1].triangleIndex,"patch cache preserves tessellation order and vertices")
   lodCache=selection.buildCacheForPatches(patchMap,render.DEFAULT_PATCH_ERROR,true);if lodCache is error then return lodCache end if
   lodCfg=selection.defaults(800,600);lodCfg.lodCurveError=250.0

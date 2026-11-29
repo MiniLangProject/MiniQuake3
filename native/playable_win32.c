@@ -55,7 +55,7 @@ static int openGLActive;
 static int openGLPixelFormat;
 static int openGLColorBits;
 static int openGLDepthBits;
-static int openGLStencilBits;
+static int openGLStencilBits = 8;
 static int openGLStereo;
 static int openGLSwapInterval;
 static int requestedFullscreen;
@@ -65,6 +65,7 @@ static int highResolutionTimer;
 static int liveModeWidth;
 static int liveModeHeight;
 static wchar_t requestedOpenGLDriver[MAX_PATH];
+static int openGLDriverFallback;
 static int gammaRampAvailable;
 static int gammaRampChanged;
 static WORD originalGammaRamp[3][256];
@@ -888,7 +889,13 @@ static int initializeOpenGL(const wchar_t *driverName) {
     if (openGLActive) return 1;
     shutdownOpenGL();
     if (!windowHandle || !windowDC) return 0;
+    openGLDriverFallback = 0;
     openGLModule = LoadLibraryW(driverName && driverName[0] ? driverName : L"opengl32.dll");
+    if (!openGLModule && driverName && _wcsicmp(driverName, L"opengl32.dll") != 0 &&
+            _wcsicmp(driverName, L"opengl32") != 0) {
+        openGLModule = LoadLibraryW(L"opengl32.dll");
+        openGLDriverFallback = openGLModule != 0;
+    }
     if (!openGLModule) return 0;
 #pragma warning(push)
 #pragma warning(disable:4191)
@@ -921,11 +928,12 @@ static int initializeOpenGL(const wchar_t *driverName) {
     if (openGLStereo) requested.dwFlags |= PFD_STEREO;
     requested.iPixelType = PFD_TYPE_RGBA;
     requested.cColorBits = (BYTE)(openGLColorBits ? openGLColorBits : 24);
-    /* Destination-alpha shader blends and byte alpha tests require an actual
-     * alpha channel; an RGB-only window format loses both on some drivers. */
-    requested.cAlphaBits = 8;
+    /* Keep destination alpha available in both requested color formats.
+     * Requiring eight alpha bits alongside 16-bit color excludes RGB5A1 and
+     * RGBA4 pixel formats even when the driver offers them. */
+    requested.cAlphaBits = openGLColorBits == 16 ? 4 : 8;
     requested.cDepthBits = (BYTE)(openGLDepthBits ? openGLDepthBits : 24);
-    requested.cStencilBits = (BYTE)(openGLStencilBits ? openGLStencilBits : 8);
+    requested.cStencilBits = (BYTE)openGLStencilBits;
     requested.iLayerType = PFD_MAIN_PLANE;
     openGLPixelFormat = ChoosePixelFormat(windowDC, &requested);
     if (!openGLPixelFormat || !DescribePixelFormat(windowDC, openGLPixelFormat,
@@ -1460,7 +1468,6 @@ PLAYABLE_API int playable_window_create(int width, int height) {
     }
     if (!openGLColorBits) openGLColorBits = 24;
     if (!openGLDepthBits) openGLDepthBits = 24;
-    if (!openGLStencilBits) openGLStencilBits = 8;
     initializeOpenGL(requestedOpenGLDriver[0] ? requestedOpenGLDriver : L"opengl32.dll");
     highResolutionTimer = timeBeginPeriod(1) == TIMERR_NOERROR;
     return 1;
@@ -1514,6 +1521,7 @@ PLAYABLE_API int playable_window_gl_depth_bits(void) { return openGLDepthBits; }
 PLAYABLE_API int playable_window_gl_stencil_bits(void) { return openGLStencilBits; }
 PLAYABLE_API int playable_window_gl_stereo(void) { return openGLStereo; }
 PLAYABLE_API int playable_window_gl_fullscreen(void) { return requestedFullscreen; }
+PLAYABLE_API int playable_window_gl_driver_fallback(void) { return openGLDriverFallback; }
 
 PLAYABLE_API int playable_window_set_mode(int width, int height, int fullscreen,
         int frequency, int *output, int capacity) {
@@ -2073,6 +2081,20 @@ PLAYABLE_API void playable_window_set_texture_settings(int picmip, int mode) {
 /* Improves oblique mipmapped surfaces when the current GL driver supports it. */
 PLAYABLE_API void playable_window_set_anisotropy(int level) {
     hardwareSetAnisotropy(level);
+}
+
+PLAYABLE_API void playable_window_set_allow_extensions(int enabled) {
+    hardwareAllowExtensions = enabled != 0;
+}
+
+PLAYABLE_API void playable_window_set_texture_bits(int bits) {
+    int slot;
+    if (bits != 0 && bits != 16 && bits != 32) return;
+    if (bits == hardwareTextureBits) return;
+    hardwareTextureBits = bits;
+    if (!hardwareRenderer) return;
+    for (slot = 0; slot < PLAYABLE_TEXTURE_SLOTS; ++slot)
+        if (hardwareTextures[slot] && textures[slot].pixels) hardwareUploadTexture(slot);
 }
 
 PLAYABLE_API void playable_window_release_texture(int slot) {
@@ -3803,6 +3825,31 @@ PLAYABLE_API void playable_window_gl_log_comment(const unsigned char *comment, i
     if (length > (int)sizeof(text) - 1) length = (int)sizeof(text) - 1;
     CopyMemory(text, comment, (size_t)length); text[length] = '\0';
     OutputDebugStringA(text);
+}
+
+/* Recreate the HWND so a new pixel format or GL driver can be chosen. The
+ * decoded texture slots stay resident; the new context uploads them lazily. */
+PLAYABLE_API int playable_window_reset_video(void) {
+    HWND oldWindow = windowHandle;
+    if (!oldWindow) return 0;
+    playable_window_end_cinematic();
+    playable_window_input_activate(0);
+    shutdownOpenGL();
+    PostMessageW(oldWindow, WM_APP + 1, 0, 0);
+    if (windowThread) {
+        WaitForSingleObject(windowThread, INFINITE);
+        CloseHandle(windowThread);
+        windowThread = 0;
+    }
+    restoreDisplayMode();
+    requestedFullscreen = 0;
+    requestedDisplayFrequency = 0;
+    liveModeWidth = liveModeHeight = 0;
+    if (highResolutionTimer) timeEndPeriod(1);
+    highResolutionTimer = 0;
+    resetInputEvents();
+    releaseSurface();
+    return 1;
 }
 
 PLAYABLE_API void playable_window_shutdown(void) {

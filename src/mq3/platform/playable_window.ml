@@ -9,6 +9,8 @@ import std.ds.list as lists
 /// @param height Height of the image, surface, or viewport in pixels.
 /// @returns 1 when a window exists or creation succeeds; 0 on window/surface setup failure.
 extern function create(width as i32,height as i32) from "playable_window.dll" symbol "playable_window_create" returns i32
+/// Destroys the current OpenGL window while retaining decoded native texture slots for lazy reupload.
+extern function resetVideoNative() from "playable_window.dll" symbol "playable_window_reset_video" returns i32
 /// Changes the live Win32 display mode and writes the resulting width, height, and fullscreen flag.
 /// @param width Width of the image, surface, or viewport in pixels.
 /// @param height Height of the image, surface, or viewport in pixels.
@@ -48,6 +50,8 @@ extern function glConfigurePixelFormatNative(colorBits as i32,depthBits as i32,s
 /// @param swapInterval Swap interval passed to the OpenGL presentation layer.
 /// @returns 1 when accepted; 0 for a negative frequency or an already-created window.
 extern function glConfigureDisplayNative(fullscreen as i32,frequency as i32,swapInterval as i32) from "playable_window.dll" symbol "playable_window_gl_configure_display" returns i32
+/// Reports whether a missing requested driver was replaced with the system OpenGL driver.
+extern function glDriverFallbackNative() from "playable_window.dll" symbol "playable_window_gl_driver_fallback" returns i32
 /// Reports whether the preview has an active OpenGL context.
 /// @returns The native OpenGL-active flag.
 extern function glAvailableNative() from "playable_window.dll" symbol "playable_window_gl_available" returns i32
@@ -379,6 +383,10 @@ extern function uploadMaterialTextureNative(slot as i32,rgba as ptr,width as i32
 extern function setTextureSettingsNative(picmip as i32,mode as i32) from "playable_window.dll" symbol "playable_window_set_texture_settings" returns void
 /// Selects hardware anisotropic filtering for mipmapped world and model textures; unsupported drivers use 1x.
 extern function setAnisotropyNative(level as i32) from "playable_window.dll" symbol "playable_window_set_anisotropy" returns void
+/// Enables or disables optional OpenGL extension features on the next context creation.
+extern function setAllowExtensionsNative(enabled as i32) from "playable_window.dll" symbol "playable_window_set_allow_extensions" returns void
+/// Selects the GPU texture internal format (driver default, 16-bit RGBA4, or 32-bit RGBA8).
+extern function setTextureBitsNative(bits as i32) from "playable_window.dll" symbol "playable_window_set_texture_bits" returns void
 /// Releases the pixels and native renderer resources associated with a texture slot.
 /// @param slot Texture slot selected by the native renderer.
 extern function releaseTextureNative(slot as i32) from "playable_window.dll" symbol "playable_window_release_texture" returns void
@@ -689,6 +697,8 @@ function open(width,height)
   inputActivateNative(1)
   return true
 end function
+/// Recreates the native display without discarding decoded texture slots.
+function resetVideo() return resetVideoNative()!=0 end function
 /// Validates and applies driver/pixel-format/display preferences before opening the preview window.
 /// @param width Value forwarded as `width` to `mq3.platform.playable_window.create`.
 /// @param height Value forwarded as `height` to `mq3.platform.playable_window.create`.
@@ -708,12 +718,14 @@ function openConfigured(width,height,driverName,colorBits,depthBits,stencilBits,
   if configured!=0 then configured=glConfigurePixelFormatNative(colorBits,depthBits,stencilBits,stereoValue) end if
   if configured!=0 then configured=glConfigureDisplayNative(fullscreenValue,frequency,swapInterval) end if
   if configured==0 or create(width,height)==0 then return error(7481,"could not create configured Win32 OpenGL window") end if
-  if glAvailableNative()==0 then shutdownNative();return error(7481,"could not initialize configured Win32 OpenGL") end if
-  if inputInitNative()==0 then shutdownNative();return error(7481,"could not initialize native input") end if
+  if glAvailableNative()==0 then resetVideoNative();return error(7481,"could not initialize configured Win32 OpenGL") end if
+  if inputInitNative()==0 then resetVideoNative();return error(7481,"could not initialize native input") end if
   inputActivateNative(1);return true
 end function
 /// Computes `glAvailableNative()!=0` for `mq3.platform.playable_window.glAvailable`.
 function glAvailable() return glAvailableNative()!=0 end function
+/// True when a requested legacy driver could not be loaded and system OpenGL was used.
+function glDriverFallback() return glDriverFallbackNative()!=0 end function
 /// Returns `[glPixelFormatNative(),glColorBitsNative(),glDepthBitsNative(),glStencilBitsNative(),glStereoNative()!=0,glFullscreenNative()!=0]` for `mq3.platform.playable_window.glConfiguration`.
 function glConfiguration() return [glPixelFormatNative(),glColorBitsNative(),glDepthBitsNative(),glStencilBitsNative(),glStereoNative()!=0,glFullscreenNative()!=0] end function
 /// Returns `decode(slice(data,0,length))` from `mq3.platform.playable_window.glInfo`; earlier branches return `error(7493,"invalid OpenGL information selector")`.
@@ -967,6 +979,10 @@ end function
 
 /// Applies a bounded anisotropic filtering request to the active hardware renderer.
 function setAnisotropy(level) setAnisotropyNative(level);return void end function
+/// Apply optional extension support before the next OpenGL context is opened.
+function setAllowExtensions(enabled) value=0;if enabled then value=1 end if;setAllowExtensionsNative(value);return void end function
+/// Apply GPU texture precision to all loaded textures.
+function setTextureBits(bits) setTextureBitsNative(bits);return void end function
 /// Returns `void` from `mq3.platform.playable_window.releaseTexture`.
 /// @param slot Value forwarded as `slot` to `mq3.platform.playable_window.releaseTextureNative`.
 function releaseTexture(slot) releaseTextureNative(slot);return void end function

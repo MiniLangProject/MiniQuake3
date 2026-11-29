@@ -471,7 +471,8 @@ end function
 /// @param shadowMode Value used by `geometry=sceneGeometry.buildPortalRecordsCulledShadowsFogLod(source.source.scene.entities,source.source.scene.polys,kinds,modelAssets,plan.ref...`.
 /// @param lodScale Value used by `geometry=sceneGeometry.buildPortalRecordsCulledShadowsFogLod(source.source.scene.entities,source.source.scene.polys,kinds,modelAssets,plan.ref...`.
 /// @param lodBias Value used by `geometry=sceneGeometry.buildPortalRecordsCulledShadowsFogLod(source.source.scene.entities,source.source.scene.polys,kinds,modelAssets,plan.ref...`.
-function preparePortal(source,selectedWorld,portalCache,worldCatalog,qvmCatalog,archive,modelAssets,assetNames,kinds,frameCache,grid,videoManager,worldCache,worldConfig,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,shadowMode,lodScale,lodBias)
+/// @param vertexLighting Whether ordinary portal-world surfaces use vertex colors instead of baked lightmaps.
+function preparePortal(source,selectedWorld,portalCache,worldCatalog,qvmCatalog,archive,modelAssets,assetNames,kinds,frameCache,grid,videoManager,worldCache,worldConfig,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,shadowMode,lodScale,lodBias,vertexLighting)
   plan=portalPass.prepare(selectedWorld,worldCatalog,source.geometry,source.source.refdef,false);if plan is error or plan==void then return plan end if
   if grid!=void then ignored=lightGrid.setDynamicLights(grid,source.source.scene.dlights) end if
   geometry=sceneGeometry.buildPortalRecordsCulledShadowsFogLod(source.source.scene.entities,source.source.scene.polys,kinds,modelAssets,plan.refdef,8192,frameCache,frameCache.normalTable,grid,shadowMode,fogCatalog,lodScale,lodBias);if geometry is error then return geometry end if
@@ -488,7 +489,7 @@ function preparePortal(source,selectedWorld,portalCache,worldCatalog,qvmCatalog,
   if world==void then
     if portalCache.clippedFaces==void then portalCache.clippedFaces=portalClip.createFaceCache(worldCache) end if
     clippedWorld=portalClip.clipSelection(portalCache.clippedFaces,chosen,planeNormal,planeDist);if clippedWorld is error then return clippedWorld end if
-    world=worldBatch.buildMaterials(clippedWorld,worldCatalog,skyFlags);if world is error then return world end if
+    world=worldBatch.buildMaterialsWithLighting(clippedWorld,worldCatalog,skyFlags,vertexLighting);if world is error then return world end if
     attached=attachWorldEffects(world,clippedWorld,fogCatalog,dlightCatalog,dlightReceiveFlags);if attached is error then return attached end if
     portalPass.storeWorldBatch(portalCache,chosen.faceIndexes,planeNormal,planeDist,world)
   end if
@@ -517,8 +518,9 @@ end function
 /// @param shadowMode Value used by `for each source in preparedViews portal=preparePortal(source,selectedWorld,portalCache,worldCatalog,qvmCatalog,archive,modelAssets,assetNames,...`.
 /// @param lodScale Value used by `for each source in preparedViews portal=preparePortal(source,selectedWorld,portalCache,worldCatalog,qvmCatalog,archive,modelAssets,assetNames,...`.
 /// @param lodBias Value used by `for each source in preparedViews portal=preparePortal(source,selectedWorld,portalCache,worldCatalog,qvmCatalog,archive,modelAssets,assetNames,...`.
-function preparePortals(preparedViews,selectedWorld,portalCache,worldCatalog,qvmCatalog,archive,modelAssets,assetNames,kinds,frameCache,grid,videoManager,worldCache,worldConfig,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,shadowMode,lodScale,lodBias)
-  result=lists.List.withCapacity(len(preparedViews));for each source in preparedViews portal=preparePortal(source,selectedWorld,portalCache,worldCatalog,qvmCatalog,archive,modelAssets,assetNames,kinds,frameCache,grid,videoManager,worldCache,worldConfig,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,shadowMode,lodScale,lodBias);if portal is error then return portal end if;result.add(portal) end for;return result.toArray()
+/// @param vertexLighting Whether ordinary portal-world surfaces use vertex colors instead of baked lightmaps.
+function preparePortals(preparedViews,selectedWorld,portalCache,worldCatalog,qvmCatalog,archive,modelAssets,assetNames,kinds,frameCache,grid,videoManager,worldCache,worldConfig,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,shadowMode,lodScale,lodBias,vertexLighting)
+  result=lists.List.withCapacity(len(preparedViews));for each source in preparedViews portal=preparePortal(source,selectedWorld,portalCache,worldCatalog,qvmCatalog,archive,modelAssets,assetNames,kinds,frameCache,grid,videoManager,worldCache,worldConfig,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,shadowMode,lodScale,lodBias,vertexLighting);if portal is error then return portal end if;result.add(portal) end for;return result.toArray()
 end function
 /// Calls `mq3.client.cinematic_runtime.takeDraws`, `mq3.client.cinematic_runtime.presentation`, `mq3.platform.playable_window.uploadTextureNoMip` and additional helpers from QVM preview app `drawCinematics`. The final path returns `drawn`.
 /// @param state Record read through `state.context.cinematics`.
@@ -720,6 +722,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   scriptIndexAt=window.milliseconds();loading=mapLoading.show(screen,"game media",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,state,session,loading) end if
   qvmCatalog=sceneMaterials.buildIndexed(archive,[],state.context.assets,state.context.assetKinds,QVM_TEXTURE_FIRST_SLOT,MAX_QVM_TEXTURE_SLOTS,state.context.shaderRemaps,scripts);if qvmCatalog is error then window.shutdown();match.shutdown(state);return qvmCatalog end if
   shadowVariable=cvar.get(state.context.cvars,"cg_shadows","1",cvar.ARCHIVE);lodScaleVariable=cvar.get(state.context.cvars,"r_lodscale","5",cvar.CHEAT);lodBiasVariable=cvar.get(state.context.cvars,"r_lodbias","0",cvar.ARCHIVE)
+  vertexLightingVariable=cvar.get(state.context.cvars,"r_vertexLight","0",cvar.ARCHIVE);activeVertexLighting=vertexLightingVariable.integer!=0
   preparedViews=prepareViews(state.context.renderViews,qvmCatalog,archive,state.context.modelAssets,state.context.assets,state.context.assetKinds,frameCache,state.context.lightGrid,videoManager,void,void,void,void,shadowVariable.integer,lodScaleVariable.value,lodBiasVariable.integer,mode);if preparedViews is error then window.shutdown();match.shutdown(state);return preparedViews end if
   hudCatalog=qvm2d.buildIndexed(archive,state.context.renderQueue.commands,state.context.assets,state.context.assetKinds,QVM_2D_TEXTURE_FIRST_SLOT,MAX_QVM_2D_TEXTURE_SLOTS,SOURCE_WIDTH,SOURCE_HEIGHT,mode.width,mode.height,state.context.shaderRemaps,scripts);if hudCatalog is error then window.shutdown();match.shutdown(state);return hudCatalog end if
   consoleBackgroundMedia=consoleBackground.load(archive,CONSOLE_BACKGROUND_TEXTURE_SLOT);if consoleBackgroundMedia is error then window.shutdown();match.shutdown(state);return consoleBackgroundMedia end if
@@ -745,6 +748,10 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   flareCatalog=void;flareVariable=cvar.get(state.context.cvars,"r_flares","0",cvar.ARCHIVE)
   if nextWorldTextureSlot<QVM_TEXTURE_FIRST_SLOT then loadedFlares=try(flares.load(archive,map,scripts[0],nextWorldTextureSlot,flareVariable.integer!=0));if not (loadedFlares is error) then flareCatalog=loadedFlares;if flareCatalog.image!=void then nextWorldTextureSlot=nextWorldTextureSlot+1 end if end if end if
   worldConfig=worldSelection.defaults(mode.width,mode.height);if worldConfig is error then window.shutdown();match.shutdown(state);return worldConfig end if
+  subdivisionsVariable=cvar.get(state.context.cvars,"r_subdivisions","4",cvar.ARCHIVE)
+  patchError=subdivisionsVariable.value;if patchError<1.0 then patchError=1.0 end if;if patchError>64.0 then patchError=64.0 end if
+  patchError=numeric.f32(patchError)
+  worldConfig.patchError=patchError
   lodCurveError=cvar.get(state.context.cvars,"r_lodCurveError","250",cvar.ARCHIVE|cvar.CHEAT)
   worldConfig.lodCurveError=lodCurveError.value
   worldSelection.setView(worldConfig,view.refdef)
@@ -757,7 +764,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   skyFlags=array(map.counts[1],false);dlightReceiveFlags=array(map.counts[1],false)
   for textureIndex=0 to map.counts[1]-1 mapShader=materials.shaderName(map,textureIndex);if mapShader is error then window.shutdown();match.shutdown(state);return mapShader end if;skyFlags[textureIndex]=playableSky.isSkyShaderIndexed(scripts[0],mapShader);surfaceFlags=materials.shaderSurfaceFlags(map,textureIndex);if surfaceFlags is error then window.shutdown();match.shutdown(state);return surfaceFlags end if;dlightReceiveFlags[textureIndex]=not skyFlags[textureIndex] and (surfaceFlags&0x20000)==0 end for
   for each material in worldCatalog.materials if material.textureIndex>=0 and material.textureIndex<len(dlightReceiveFlags) and material.sort>3.0 then dlightReceiveFlags[material.textureIndex]=false end if end for
-  retainedWorldCache=retainedWorld.create(worldCache,worldCatalog,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags);if retainedWorldCache is error then window.shutdown();match.shutdown(state);return retainedWorldCache end if
+  retainedWorldCache=retainedWorld.createWithLighting(worldCache,worldCatalog,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,activeVertexLighting);if retainedWorldCache is error then window.shutdown();match.shutdown(state);return retainedWorldCache end if
   worldPrepared=retainedWorld.select(retainedWorldCache,selected);if worldPrepared is error then window.shutdown();match.shutdown(state);return worldPrepared end if;selectedFaces=selected.selection.faceIndexes
   loadClient=0;if source!=void then loadClient=state.context.serverStream.protocol.gamestateState.clientNum end if
   mapLoading.collectIcons(screen,state.context.configstrings,state.context.assets,state.context.assetKinds,loadClient)
@@ -842,6 +849,24 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
           uploaded=sceneBatch.upload(qvmCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
         end if
         mode=changedMode;worldConfig.width=mode.width;worldConfig.height=mode.height
+        patchError=subdivisionsVariable.value;if patchError<1.0 then patchError=1.0 end if;if patchError>64.0 then patchError=64.0 end if
+        patchError=numeric.f32(patchError)
+        nextVertexLighting=vertexLightingVariable.integer!=0
+        if patchError!=worldConfig.patchError or nextVertexLighting!=activeVertexLighting then
+          rebuiltCache=worldCache
+          if patchError!=worldConfig.patchError then
+            rebuiltCache=worldSelection.buildCacheForPatches(map,patchError,true);if rebuiltCache is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return rebuiltCache end if
+            configured=worldSelection.setIndexedCulling(rebuiltCache,scripts[0]);if configured is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return configured end if
+          end if
+          worldConfig.patchError=patchError;worldConfig.triangleBudget=rebuiltCache.totalTriangleCount
+          worldSelection.setView(worldConfig,view.refdef)
+          rebuiltSelected=worldSelection.prepareCached(rebuiltCache,selectionCamera(view),worldConfig);if rebuiltSelected is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return rebuiltSelected end if
+          rebuiltRetained=retainedWorld.createWithLighting(rebuiltCache,worldCatalog,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,nextVertexLighting);if rebuiltRetained is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return rebuiltRetained end if
+          worldCache=rebuiltCache;selected=rebuiltSelected;retainedWorldCache=rebuiltRetained;activeVertexLighting=nextVertexLighting;portalCache=portalPass.worldBatchCache()
+          worldPrepared=retainedWorld.select(retainedWorldCache,selected);if worldPrepared is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return worldPrepared end if
+          selectedFaces=selected.selection.faceIndexes
+          print "QVM graphics rebuild: subdivisions="+str(patchError)+" vertexLighting="+str(activeVertexLighting)
+        end if
         if session!=void then session.videoWidth=mode.width;session.videoHeight=mode.height end if
       end if
     end if
@@ -906,7 +931,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
         selectedFaces=nextWorld.selection.faceIndexes
       end if
       selected=nextWorld;portalsStartedAt=window.milliseconds()
-      preparedPortals=preparePortals(preparedViews,selected.renderData,portalCache,worldCatalog,qvmCatalog,archive,state.context.modelAssets,state.context.assets,state.context.assetKinds,frameCache,state.context.lightGrid,videoManager,worldCache,worldConfig,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,shadowVariable.integer,lodScaleVariable.value,lodBiasVariable.integer);if preparedPortals is error then window.shutdown();match.shutdown(state);return preparedPortals end if
+      preparedPortals=preparePortals(preparedViews,selected.renderData,portalCache,worldCatalog,qvmCatalog,archive,state.context.modelAssets,state.context.assets,state.context.assetKinds,frameCache,state.context.lightGrid,videoManager,worldCache,worldConfig,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,shadowVariable.integer,lodScaleVariable.value,lodBiasVariable.integer,activeVertexLighting);if preparedPortals is error then window.shutdown();match.shutdown(state);return preparedPortals end if
       portalPrepareMs=portalPrepareMs+window.milliseconds()-portalsStartedAt
     end if
     afterGeometry=window.milliseconds();geometryMs=geometryMs+afterGeometry-afterSimulation

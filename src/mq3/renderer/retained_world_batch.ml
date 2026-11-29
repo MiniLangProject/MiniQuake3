@@ -99,6 +99,8 @@ struct Cache
   fallbacks
   /// Number of static native-buffer preparations performed by the retained cache.
   staticPrimes
+  /// Whether ordinary BSP primary passes use vertex colors instead of baked lightmaps.
+  vertexLighting
 end struct
 /// Creates error `7494` with message `"retained world batch: "+text`.
 /// @param text Input used in the result expression `error(7494,"retained world batch: "+text)`.
@@ -110,8 +112,9 @@ function fail(text) return error(7494,"retained world batch: "+text) end functio
 /// @param fogCatalog Initial value for `mq3.renderer.retained_world_batch.Cache.fogCatalog`.
 /// @param lightCatalog Initial value for `mq3.renderer.retained_world_batch.Cache.lightCatalog`.
 /// @param receiveFlags Initial value for `mq3.renderer.retained_world_batch.Cache.receiveFlags`.
-function blank(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags)
-  return Cache(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags,void,void,[],void,void,[],void,void,void,false,"",0,0,0)
+/// @param vertexLighting Controls ordinary world lightmap versus vertex-color preparation.
+function blank(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags,vertexLighting)
+  return Cache(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags,void,void,[],void,void,[],void,void,void,false,"",0,0,0,vertexLighting)
 end function
 /// Computes `material!=void and (batches.hasDeform(material.deforms,"autosprite") or batches.hasDeform(material.deforms,"autosprite2"))` for `mq3.renderer.retained_world_batch.unsupported`.
 /// @param material Record providing `material.deforms`.
@@ -148,6 +151,7 @@ function makeStream(state,data,commands,pass,mode,lookup)
         material=void;if triangle.textureIndex>=0 and triangle.textureIndex<len(lookup) then material=lookup[triangle.textureIndex] end if
         included=material==void or len(material.stages)==0
         if not included then included=not batches.dynamicMaterialStage(material,material.stages[0]) end if
+        if not included and state.vertexLighting then included=batches.vertexLightPrimaryIndex(material)>0 end if
       end if
     end if
     if included then
@@ -175,16 +179,17 @@ end function
 /// @param fogCatalog Value forwarded as `fogCatalog` to `mq3.renderer.retained_world_batch.blank`.
 /// @param lightCatalog Value forwarded as `lightCatalog` to `mq3.renderer.retained_world_batch.blank`.
 /// @param receiveFlags Value forwarded as `receiveFlags` to `mq3.renderer.retained_world_batch.blank`.
-function create(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags)
+/// @param vertexLighting Selects vertex-color world lighting during cache construction.
+function createWithLighting(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags,vertexLighting)
   if world==void or catalog==void or skyFlags==void or receiveFlags==void then return fail("world/material tables are required") end if
-  state=blank(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags)
+  state=blank(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags,vertexLighting)
   // A large map may still have a small valid selected set. Cache capacity
   // must never turn that previously playable case into a map-load failure.
   if world.totalTriangleCount>window.TRIANGLE_BATCH_MAX_COUNT then state.reason="full map exceeds retained command capacity";return state end if
   indexes=array(len(world.trianglesByFace),0);if len(indexes)>0 then for index=0 to len(indexes)-1 indexes[index]=index end for end if
   chosen=selection.Selection(indexes,0,len(indexes),world.totalTriangleCount,false,0,0,0,0,0,0,0)
   data=selection.cachedRenderData(world,chosen);if data is error then return data end if
-  full=batches.buildMaterials(data,catalog,skyFlags);if full is error then return full end if
+  full=batches.buildMaterialsWithLighting(data,catalog,skyFlags,vertexLighting);if full is error then return full end if
   state.full=full
   if fogCatalog!=void then value=batches.attachFog(full,data,fogCatalog);if value is error then return value end if end if
   lookup=batches.materialTable(data,catalog);faceCount=len(world.trianglesByFace);state.fallbackFaces=array(faceCount,false)
@@ -211,6 +216,8 @@ function create(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags)
   state.active=batches.MaterialBatch(state.base.draw,[],0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,activeFog,fogCatalog,activeLights,lightCatalog)
   state.enabled=true;return state
 end function
+/// Retains lightmapped world geometry by default.
+function create(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags) return createWithLighting(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags,false) end function
 /// Updates `stream.draw.count` in `mq3.renderer.retained_world_batch.gather`; returns `written`.
 /// @param stream Mutable record or buffer; this call updates `stream.draw.count`.
 /// @param packed Read-only selected face indices, packed as 32-bit integers in draw order.
@@ -278,7 +285,7 @@ end function
 /// @param state Mutable record or buffer; this call updates `state.fallbacks`.
 /// @param chosen Record providing `chosen.renderData`.
 function legacy(state,chosen)
-  result=batches.buildMaterials(chosen.renderData,state.catalog,state.skyFlags);if result is error then return result end if
+  result=batches.buildMaterialsWithLighting(chosen.renderData,state.catalog,state.skyFlags,state.vertexLighting);if result is error then return result end if
   if state.fogCatalog!=void then value=batches.attachFog(result,chosen.renderData,state.fogCatalog);if value is error then return value end if end if
   if state.lightCatalog!=void then value=batches.attachDynamicLights(result,chosen.renderData,state.receiveFlags,state.lightCatalog);if value is error then return value end if end if
   state.fallbacks=state.fallbacks+1;return result

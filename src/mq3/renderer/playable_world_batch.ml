@@ -230,6 +230,19 @@ function dynamicMaterialStage(material,stage) return material.polygonOffset or l
 /// Returns `false` from `mq3.renderer.playable_world_batch.materialUsesBspLightmap`; earlier branches return `true`.
 /// @param material Record providing `material.stages`.
 function materialUsesBspLightmap(material) for each stage in material.stages if stage.bspLightmap then return true end if end for;return false end function
+/// Selects the opaque base texture that can replace a common baked-lightmap shader pair in vertex-light mode.
+function vertexLightPrimaryIndex(material)
+  if material==void or len(material.stages)==0 or not materialUsesBspLightmap(material) or material.polygonOffset or len(material.deforms)>0 then return -1 end if
+  first=material.stages[0]
+  if not first.bspLightmap and not dynamicMaterialStage(material,first) and len(first.slots)>0 then return 0 end if
+  if first.bspLightmap then
+    for index=1 to len(material.stages)-1
+      stage=material.stages[index]
+      if not stage.bspLightmap and stage.blend==materials.BLEND_FILTER and stage.alphaTest==materials.ALPHA_TEST_NONE and len(stage.slots)==1 and len(stage.uvMods)==0 and not stage.clampTexture and stage.tcGen=="texture" and (stage.rgbGen=="identity" or stage.rgbGen=="identitylighting") and stage.alphaGen=="identity" then return index end if
+    end for
+  end if
+  return -1
+end function
 /// Tests whether an integer occurs in the supplied array.
 /// @param values Integer array to search in iteration order.
 /// @param wanted Integer value to find.
@@ -431,7 +444,8 @@ end function
 /// @param renderData Record providing `renderData.triangles`.
 /// @param lookup Indexed input read at `texture`.
 /// @param skyTextureFlags Value forwarded as `flags` to `mq3.renderer.playable_world_batch.isSky`.
-function fillMaterialBase(base,renderData,lookup,skyTextureFlags)
+/// @param vertexLighting Select BSP vertex colors in place of ordinary baked lightmap modulation.
+function fillMaterialBase(base,renderData,lookup,skyTextureFlags,vertexLighting)
   skippedSky=0;haveMaterial=false;lastTexture=-1;emit=true;slot=-1;useLightmap=true
   for each triangle in renderData.triangles
     if isSky(triangle,skyTextureFlags) then skippedSky=skippedSky+1;continue end if
@@ -442,9 +456,13 @@ function fillMaterialBase(base,renderData,lookup,skyTextureFlags)
       if material!=void and len(material.stages)>0 then
         stage=material.stages[0];emit=not dynamicMaterialStage(material,stage)
         if emit then slot=stage.slots[0];useLightmap=not materialUsesBspLightmap(material) end if
+        if vertexLighting then
+          primaryIndex=vertexLightPrimaryIndex(material)
+          if primaryIndex>0 then stage=material.stages[primaryIndex];emit=true;slot=stage.slots[0];useLightmap=false end if
+        end if
       end if
     end if
-    if emit then written=appendResolved(base,triangle,slot,useLightmap);if written is error then return written end if end if
+    if emit then written=appendResolved(base,triangle,slot,useLightmap and not vertexLighting);if written is error then return written end if end if
   end for
   return skippedSky
 end function
@@ -454,20 +472,23 @@ end function
 /// @param renderData Record providing `renderData.triangles`.
 /// @param catalog Record providing `catalog.materials`.
 /// @param skyTextureFlags Value forwarded as `flags` to `mq3.renderer.playable_world_batch.groupedTriangles`.
-function buildMaterials(renderData,catalog,skyTextureFlags)
+/// @param vertexLighting Simplifies common lightmap shader pairs to one vertex-colored base pass.
+function buildMaterialsWithLighting(renderData,catalog,skyTextureFlags,vertexLighting)
   if renderData==void or renderData.triangles==void or catalog==void or catalog.materials==void or skyTextureFlags==void then return fail("missing material batch inputs") end if
   lookup=materialTable(renderData,catalog);groups=groupedTriangles(renderData,skyTextureFlags,len(lookup))
   capacity=len(renderData.triangles);if capacity<1 then capacity=1 end if
   base=window.createTriangleBatch(capacity);if base is error then return base end if
-  skippedSky=fillMaterialBase(base,renderData,lookup,skyTextureFlags);if skippedSky is error then return skippedSky end if
+  skippedSky=fillMaterialBase(base,renderData,lookup,skyTextureFlags,vertexLighting);if skippedSky is error then return skippedSky end if
   drawable=len(renderData.triangles)-skippedSky
   passes=lists.List.withCapacity(len(catalog.materials));indexScratch=vertexIndexScratch();animated=0;modified=0;blended=0;generated=0;alphaTested=0;turbulentCount=0;stretchCount=0;environmentCount=0;filterCount=0;destinationAlphaCount=0;clampedCount=0;deformedCount=0;polygonOffsetCount=0;emitted=base.count
   for each material in sortedMaterials(catalog.materials)
     if len(material.stages)==0 or material.textureIndex<0 or material.textureIndex>=len(groups) then continue end if
     triangles=groups[material.textureIndex];if len(triangles)==0 then continue end if
     primaryWrites=material.stages[0].depthWrite
+    lightingPrimary=-1;if vertexLighting then lightingPrimary=vertexLightPrimaryIndex(material) end if
     for stageIndex=0 to len(material.stages)-1
       stage=material.stages[stageIndex];if stageIndex==0 and not dynamicMaterialStage(material,stage) then continue end if
+      if lightingPrimary>=0 and (stage.bspLightmap or stageIndex==lightingPrimary) then continue end if
       pass=buildStagePassTriangles(triangles,material,stage,stageIndex==0 and not materialUsesBspLightmap(material),stage.depthEqual or (stageIndex>0 and primaryWrites),indexScratch);if pass is error then return pass end if
       if pass!=void then
         passes.add(pass);emitted=emitted+pass.commands.count
@@ -487,6 +508,9 @@ function buildMaterials(renderData,catalog,skyTextureFlags)
   end for
   return MaterialBatch(base,passes.toArray(),len(renderData.triangles),drawable,emitted,skippedSky,animated,modified,blended,generated,alphaTested,turbulentCount,stretchCount,environmentCount,filterCount,destinationAlphaCount,clampedCount,deformedCount,polygonOffsetCount,void,void,void,void)
 end function
+
+/// Builds world material commands with baked lightmaps or BSP vertex colors for the primary pass.
+function buildMaterials(renderData,catalog,skyTextureFlags) return buildMaterialsWithLighting(renderData,catalog,skyTextureFlags,false) end function
 
 // Refreshes a retained material batch when triangle/material topology is
 // unchanged.  The byte buffers and nested source arrays keep their storage;
@@ -540,7 +564,7 @@ function refreshMaterials(batch,renderData,catalog,skyTextureFlags)
   end for
   if expectedPasses!=len(batch.passes) then return false end if
   oldBaseCount=batch.base.count;batch.base=window.resetTriangleBatch(batch.base)
-  skippedSky=fillMaterialBase(batch.base,renderData,lookup,skyTextureFlags);if skippedSky is error then return skippedSky end if
+  skippedSky=fillMaterialBase(batch.base,renderData,lookup,skyTextureFlags,false);if skippedSky is error then return skippedSky end if
   drawable=len(renderData.triangles)-skippedSky
   if batch.base.count!=oldBaseCount then return false end if
   emitted=batch.base.count

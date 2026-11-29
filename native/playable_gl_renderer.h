@@ -11,6 +11,8 @@
 #define MQ_GL_CLIENT_ACTIVE_TEXTURE 0x84E1
 #define MQ_GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
 #define MQ_GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
+#define MQ_GL_RGBA4 0x8056
+#define MQ_GL_RGBA8 0x8058
 #define MQ_GL_ARRAY_BUFFER_BINDING 0x8894
 #define MQ_GL_ARRAY_BUFFER 0x8892
 #define MQ_GL_SECONDARY_COLOR_ARRAY 0x845E
@@ -90,6 +92,8 @@ static int hardwarePackedCapacity;
 static GLint hardwareClientTextureUnits;
 static GLint hardwareMaxAnisotropy = 1;
 static GLint hardwareTextureAnisotropy = 1;
+static int hardwareAllowExtensions = 1;
+static int hardwareTextureBits;
 
 /* Opt-in CPU timing. The normal path performs no profile clock queries or
  * file I/O. Records are bounded, retained in native memory and written once
@@ -214,16 +218,16 @@ static int initializeHardwareRenderer(void) {
     MQ_GL_LOAD(glTexParameteri); MQ_GL_LOAD(glTexEnvi); MQ_GL_LOAD(glTexImage2D);
     MQ_GL_LOAD(glReadPixels); MQ_GL_LOAD(glReadBuffer); MQ_GL_LOAD(glGetIntegerv); MQ_GL_LOAD(glGetDoublev); MQ_GL_LOAD(glGetError);
     mq_glActiveTexture = (mq_glActiveTexture_proc)hardwareProc("glActiveTexture");
-    if (!mq_glActiveTexture) mq_glActiveTexture = (mq_glActiveTexture_proc)hardwareProc("glActiveTextureARB");
+    if (!mq_glActiveTexture && hardwareAllowExtensions) mq_glActiveTexture = (mq_glActiveTexture_proc)hardwareProc("glActiveTextureARB");
     mq_glMultiTexCoord2f = (mq_glMultiTexCoord2f_proc)hardwareProc("glMultiTexCoord2f");
-    if (!mq_glMultiTexCoord2f) mq_glMultiTexCoord2f = (mq_glMultiTexCoord2f_proc)hardwareProc("glMultiTexCoord2fARB");
+    if (!mq_glMultiTexCoord2f && hardwareAllowExtensions) mq_glMultiTexCoord2f = (mq_glMultiTexCoord2f_proc)hardwareProc("glMultiTexCoord2fARB");
     mq_glClientActiveTexture = (mq_glClientActiveTexture_proc)hardwareProc("glClientActiveTexture");
-    if (!mq_glClientActiveTexture) mq_glClientActiveTexture = (mq_glClientActiveTexture_proc)hardwareProc("glClientActiveTextureARB");
-    mq_glBindBuffer = (mq_glBindBuffer_proc)hardwareProc("glBindBuffer");
-    if (!mq_glBindBuffer) mq_glBindBuffer = (mq_glBindBuffer_proc)hardwareProc("glBindBufferARB");
-    mq_glSecondaryColorPointer = (mq_glSecondaryColorPointer_proc)hardwareProc("glSecondaryColorPointer");
-    mq_glFogCoordPointer = (mq_glFogCoordPointer_proc)hardwareProc("glFogCoordPointer");
-    mq_glBlendFuncSeparate = (mq_glBlendFuncSeparate_proc)hardwareProc("glBlendFuncSeparate");
+    if (!mq_glClientActiveTexture && hardwareAllowExtensions) mq_glClientActiveTexture = (mq_glClientActiveTexture_proc)hardwareProc("glClientActiveTextureARB");
+    mq_glBindBuffer = hardwareAllowExtensions ? (mq_glBindBuffer_proc)hardwareProc("glBindBuffer") : 0;
+    if (!mq_glBindBuffer && hardwareAllowExtensions) mq_glBindBuffer = (mq_glBindBuffer_proc)hardwareProc("glBindBufferARB");
+    mq_glSecondaryColorPointer = hardwareAllowExtensions ? (mq_glSecondaryColorPointer_proc)hardwareProc("glSecondaryColorPointer") : 0;
+    mq_glFogCoordPointer = hardwareAllowExtensions ? (mq_glFogCoordPointer_proc)hardwareProc("glFogCoordPointer") : 0;
+    mq_glBlendFuncSeparate = hardwareAllowExtensions ? (mq_glBlendFuncSeparate_proc)hardwareProc("glBlendFuncSeparate") : 0;
 #undef MQ_GL_LOAD
 #pragma warning(pop)
     if (!mq_glActiveTexture || !mq_glMultiTexCoord2f || !mq_glClientActiveTexture) return 0;
@@ -232,7 +236,7 @@ static int initializeHardwareRenderer(void) {
     hardwareClientTextureUnits = units;
     hardwareMaxAnisotropy = 1;
     extensions = playableGlGetString(GL_EXTENSIONS);
-    if (extensions && strstr((const char *)extensions, "GL_EXT_texture_filter_anisotropic")) {
+    if (hardwareAllowExtensions && extensions && strstr((const char *)extensions, "GL_EXT_texture_filter_anisotropic")) {
         mq_glGetIntegerv(MQ_GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &hardwareMaxAnisotropy);
         if (hardwareMaxAnisotropy < 1) hardwareMaxAnisotropy = 1;
     }
@@ -314,6 +318,8 @@ static void hardwareUploadTexture(int slot) {
     int level;
     GLint previousActive;
     GLint previousBinding;
+    GLint internalFormat = hardwareTextureBits == 16 ? MQ_GL_RGBA4 :
+        hardwareTextureBits == 32 ? MQ_GL_RGBA8 : GL_RGBA;
     if (!hardwareRenderer || !texture->pixels) return;
     if (!hardwareTextures[slot]) mq_glGenTextures(1, &hardwareTextures[slot]);
     mq_glGetIntegerv(MQ_GL_ACTIVE_TEXTURE, &previousActive);
@@ -321,10 +327,10 @@ static void hardwareUploadTexture(int slot) {
     mq_glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousBinding);
     mq_glBindTexture(GL_TEXTURE_2D, hardwareTextures[slot]);
     playableGlPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    mq_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texture->width, texture->height,
+    mq_glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, texture->width, texture->height,
         0, GL_BGRA_EXT, GL_UNSIGNED_BYTE, texture->pixels);
     for (level = 1; level < texture->mipLevelCount; ++level)
-        mq_glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA, texture->mipWidths[level-1],
+        mq_glTexImage2D(GL_TEXTURE_2D, level, internalFormat, texture->mipWidths[level-1],
             texture->mipHeights[level-1], 0, GL_BGRA_EXT, GL_UNSIGNED_BYTE, texture->mipPixels[level-1]);
     hardwareTextureFilters(texture);
     /* A lazy upload requested while configuring TMU1 must not overwrite the

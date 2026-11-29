@@ -35,31 +35,63 @@ function requestedMode(registry,toggleFullscreen)
   return window.DisplayMode(dimensions[0],dimensions[1],fullscreen)
 end function
 
-/// Calls `mq3.client.desktop_video.requestedMode`, `mq3.qcommon.cvar.get`, `mq3.platform.playable_window.setMode` and additional helpers from desktop video `apply`. The final path returns `ActiveMode(active.width,active.height,active.fullscreen,picmip)`.
+/// Recreates the OpenGL context so driver, pixel format, and extension changes from the retail graphics menu take effect on `vid_restart`.
 /// @param registry Value used by `mode=requestedMode(registry,toggleFullscreen)`.
 /// @param toggleFullscreen Value used by `mode=requestedMode(registry,toggleFullscreen)`.
 function apply(registry,toggleFullscreen)
   mode=requestedMode(registry,toggleFullscreen)
   frequency=cvar.get(registry,"r_displayRefresh","0",cvar.ARCHIVE).integer
-  if frequency<0 then frequency=0 end if
+  if frequency<0 then frequency=0 end if;if frequency>65535 then frequency=0 end if
+  interval=cvar.get(registry,"r_swapInterval","0",cvar.ARCHIVE).integer
+  driver=cvar.get(registry,"r_glDriver","opengl32",cvar.ARCHIVE).string
+  driverName="opengl32.dll";if driver=="3dfxvgl" or driver=="3dfxvgl.dll" then driverName="3dfxvgl.dll" end if
+  colorBits=cvar.get(registry,"r_colorbits","0",cvar.ARCHIVE).integer
+  depthBits=cvar.get(registry,"r_depthbits","0",cvar.ARCHIVE).integer
+  stencilBits=cvar.get(registry,"r_stencilbits","8",cvar.ARCHIVE).integer
+  if colorBits!=16 and colorBits!=24 and colorBits!=32 then colorBits=0 end if
+  if depthBits!=16 and depthBits!=24 and depthBits!=32 then depthBits=0 end if
+  if stencilBits!=0 and stencilBits!=8 then stencilBits=8 end if
+  if colorBits==0 and stencilBits==0 then stencilBits=8 end if
+  allowExtensions=cvar.get(registry,"r_allowExtensions","1",cvar.ARCHIVE).integer!=0
+  window.resetVideo()
+  window.setAllowExtensions(allowExtensions)
+  opened=window.openConfigured(mode.width,mode.height,driverName,colorBits,depthBits,stencilBits,false,mode.fullscreen,frequency,interval)
+  if opened is error then
+    window.resetVideo();window.setAllowExtensions(true)
+    opened=window.openConfigured(mode.width,mode.height,"opengl32.dll",24,24,8,false,false,0,0)
+    if opened is error then return opened end if
+    cvar.set2(registry,"r_glDriver","opengl32",true)
+    cvar.set2(registry,"r_colorbits","0",true)
+    cvar.set2(registry,"r_depthbits","0",true)
+    cvar.set2(registry,"r_stencilbits","8",true)
+    cvar.set2(registry,"r_allowExtensions","1",true)
+    cvar.set2(registry,"r_fullscreen","0",true)
+    frequency=0;interval=0;colorBits=0;depthBits=0;stencilBits=8
+    mode=window.DisplayMode(mode.width,mode.height,false)
+  end if
+  if window.glDriverFallback() then cvar.set2(registry,"r_glDriver","opengl32",true) end if
   active=window.setMode(mode.width,mode.height,mode.fullscreen,frequency)
   if active is error then return active end if
-  interval=cvar.get(registry,"r_swapInterval","0",cvar.ARCHIVE).integer
+  actual=window.glConfiguration()
+  if colorBits!=0 and actual[1]!=colorBits then cvar.set2(registry,"r_colorbits",str(actual[1]),true) end if
+  if depthBits!=0 and actual[2]!=depthBits then cvar.set2(registry,"r_depthbits",str(actual[2]),true) end if
+  if actual[3]!=stencilBits then cvar.set2(registry,"r_stencilbits",str(actual[3]),true) end if
   window.glSetSwapInterval(interval)
   picmip=cvar.get(registry,"r_picmip","1",cvar.ARCHIVE).integer
   if picmip<0 then picmip=0 end if;if picmip>16 then picmip=16 end if
   textureMode=cvar.get(registry,"r_textureMode","GL_LINEAR_MIPMAP_NEAREST",cvar.ARCHIVE).string
   window.setTextureSettings(picmip,textureMode)
+  textureBits=cvar.get(registry,"r_texturebits","0",cvar.ARCHIVE).integer
+  if textureBits!=16 and textureBits!=32 then textureBits=0 end if
+  window.setTextureBits(textureBits)
   anisotropy=cvar.get(registry,"r_anisotropy","4",cvar.ARCHIVE).integer
   if anisotropy<1 then anisotropy=1 end if;if anisotropy>16 then anisotropy=16 end if
   window.setAnisotropy(anisotropy)
   return ActiveMode(active.width,active.height,active.fullscreen,picmip)
 end function
 
-/// Calls `mq3.client.desktop_video.requestedMode`, `mq3.platform.playable_window.open`, `mq3.client.desktop_video.apply` from desktop video `open`. The final path returns `apply(registry,false)`.
+/// Opens the configured display; a temporary loading window is restarted without losing its decoded textures.
 /// @param registry Value used by `mode=requestedMode(registry,false)`.
 function open(registry)
-  mode=requestedMode(registry,false)
-  opened=window.open(mode.width,mode.height);if opened is error then return opened end if
   return apply(registry,false)
 end function
