@@ -20,6 +20,14 @@ function main(args)
   result=require(window.glDriverFallback() and cvar.variableString(registry,"r_glDriver")=="opengl32","missing legacy driver did not fall back to system OpenGL");if result is error then window.shutdown();return result end if
   firstConfig=window.glConfiguration()
   result=require(cvar.variableIntegerValue(registry,"r_colorbits")==firstConfig[1] and cvar.variableIntegerValue(registry,"r_depthbits")==firstConfig[2],"negotiated pixel format was not reflected in cvars");if result is error then window.shutdown();return result end if
+  reused=video.reuseForMatch(registry,first.width,first.height)
+  result=require(reused!=void and reused.width==640 and reused.height==480 and not reused.fullscreen,"matching match mode should keep the menu context");if result is error then window.shutdown();return result end if
+  rejected=video.reuseForMatch(registry,800,first.height)
+  result=require(rejected==void,"different match size requires a restart");if result is error then window.shutdown();return result end if
+  mismatchBits="32";if firstConfig[1]==32 then mismatchBits="16" end if
+  cvar.set2(registry,"r_colorbits",mismatchBits,true)
+  rejected=video.reuseForMatch(registry,first.width,first.height)
+  result=require(rejected==void,"different pixel format requires a restart");if result is error then window.shutdown();return result end if
   cvar.set2(registry,"r_colorbits","32",true)
   cvar.set2(registry,"r_depthbits","24",true)
   cvar.set2(registry,"r_stencilbits","8",true)

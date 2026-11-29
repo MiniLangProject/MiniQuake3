@@ -447,6 +447,12 @@ function patchNoDraw(map,textureIndex)
   surfaceFlags=i32(map,shaderOffset+64);if surfaceFlags is error then return surfaceFlags end if
   return (surfaceFlags&0x80)!=0
 end function
+/// True when a BSP shader's content flags mark an invisible fog-volume boundary.
+function fogVolumeSurface(map,textureIndex)
+  shaderOffset=recordRange(map,1,textureIndex,72);if shaderOffset is error then return shaderOffset end if
+  contentFlags=i32(map,shaderOffset+68);if contentFlags is error then return contentFlags end if
+  return (contentFlags&64)!=0
+end function
 /// Builds `mq3.renderer.bsp_render_data.RenderData` after updating `seen[faceIndex]`, `decodedVertices[relative]`, `verts[corner]`.
 /// @param map Record providing `map.counts`.
 /// @param faceIndexes Sequence traversed as `faceIndex` while producing this result.
@@ -477,6 +483,10 @@ function extractMode(map,faceIndexes,maxTriangles,patchError,shareFaceVertices)
         if textureIndex<0 or textureIndex>=map.counts[1] then return fail("face texture index outside shader lump") end if
         if lightmapIndex < -1 or lightmapIndex>=map.counts[14] then return fail("face lightmap index outside lump") end if
         if firstVert<0 or numVerts<0 or firstVert+numVerts>map.counts[10] then return fail("face vertex range outside lump") end if
+        // CONTENTS_FOG describes a volume, not a surface to draw. Excluding
+        // it here also keeps its triangles out of the separate fog overlay.
+        fogBoundary=fogVolumeSurface(map,textureIndex);if fogBoundary is error then return fogBoundary end if
+        if fogBoundary then skipped=skipped+1;continue end if
         if kind==MST_PATCH then
           noDraw=patchNoDraw(map,textureIndex);if noDraw is error then return noDraw end if
           if noDraw then skipped=skipped+1;continue end if

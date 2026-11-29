@@ -416,11 +416,12 @@ end function
 /// @param clientClock Record read through `clientClock.state.serverPaused`, `clientClock.state.connectionState`.
 /// @param realtime Current client real-time clock in milliseconds.
 /// @param demoTime Value used by `drawTime=demoTime`.
-function drawFrame(state,clientClock,realtime,demoTime)
+/// @param localMatch True for an in-process match whose cgame presentation can use the preceding server tick.
+function drawFrame(state,clientClock,realtime,demoTime,localMatch)
   begun=match.beginRendererFrame(state);if begun is error then return begun end if
   drawTime=demoTime
   if drawTime==void then
-    frameTime=cgameClock.frame(clientClock,realtime);if frameTime is error then return frameTime end if
+    frameTime=void;if localMatch then frameTime=cgameClock.frameLocal(clientClock,realtime) else frameTime=cgameClock.frame(clientClock,realtime) end if;if frameTime is error then return frameTime end if
     if not frameTime.draw and not (clientClock.state.serverPaused and clientClock.state.connectionState==8) then return false end if
     drawTime=frameTime.serverTime
   end if
@@ -662,15 +663,14 @@ end function
 /// @param mapName Map name used to select the level and its associated assets.
 /// @param qvmRoot Directory containing the retail QVM bytecode files.
 /// @param maxFrames Value used by `if archive==void or map==void or maxFrames==0 or maxFrames< -1 then return fail("invalid launch input") end if`.
-/// @param settings Value used by `loaded=try(runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,session,source,screen,SOURCE_WIDTH,SOURCE_HEIGHT))`.
+/// @param settings Value forwarded to `runMatchWithLoading` for saved gameplay and video settings.
 /// @param session session record passed to the QVM preview app helper calls.
 /// @param source Record read through `source.name`.
 function runMatch(archive,map,mapName,qvmRoot,maxFrames,settings,session,source)
   if archive==void or map==void or maxFrames==0 or maxFrames< -1 then return fail("invalid launch input") end if
-  opened=window.open(SOURCE_WIDTH,SOURCE_HEIGHT);if opened is error then return opened end if
   serverName="localhost";if source!=void then serverName=source.name end if
   screen=mapLoading.create(archive,mapName,serverName,source==void);if screen is error then window.shutdown();return screen end if
-  loaded=try(runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,session,source,screen,SOURCE_WIDTH,SOURCE_HEIGHT))
+  loaded=try(runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,session,source,screen))
   mapLoading.release(screen);return loaded
 end function
 
@@ -698,16 +698,14 @@ end function
 /// @param session Mutable QVM preview app record/storage; this routine assigns `session.videoWidth`, `session.videoHeight`, `session.action`, `session.videoRestart`.
 /// @param source Record read through `source.demo`, `source.transport.completed`, `source.scene.dlights`, `source.refdef.flags` and additional values.
 /// @param screen Record read through `screen.startedAt`, `screen.catalog`, `screen.scripts`, `screen.indexMillis`.
-/// @param initialWidth Value used by `loading=mapLoading.show(screen,"maps/"+mapName+".bsp",initialWidth,initialHeight,void,false)`.
-/// @param initialHeight Value used by `loading=mapLoading.show(screen,"maps/"+mapName+".bsp",initialWidth,initialHeight,void,false)`.
-function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,session,source,screen,initialWidth,initialHeight)
+function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,session,source,screen)
   startupAt=screen.startedAt
-  if screen.catalog==void then
-    loading=mapLoading.show(screen,"maps/"+mapName+".bsp",initialWidth,initialHeight,void,false)
-    if loading is error or not loading then return stopLoading(screen,void,session,loading) end if
-  end if
+  // The menu's live fullscreen context can carry directly into the match.
+  // Direct launches and changed video modes still open their configured mode.
   state=try(bootMatch(archive,map,mapName,qvmRoot,settings,source));if state is error then return state end if
-  mode=desktopVideo.open(state.context.cvars);if mode is error then window.shutdown();match.shutdown(state);return mode end if
+  mode=void;if session!=void then mode=desktopVideo.reuseForMatch(state.context.cvars,session.videoWidth,session.videoHeight) end if
+  if mode==void then mode=desktopVideo.open(state.context.cvars) end if
+  if mode is error then window.shutdown();match.shutdown(state);return mode end if
   if session!=void then session.videoWidth=mode.width;session.videoHeight=mode.height end if
   qvmBootAt=window.milliseconds();loading=mapLoading.show(screen,"maps/"+mapName+".bsp",mode.width,mode.height,state.context.configstrings,true);if loading is error or not loading then return stopLoading(screen,state,session,loading) end if
   if session==void then ensurePlayableBindings(state) end if
@@ -762,7 +760,16 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   configured=worldSelection.setIndexedCulling(worldCache,scripts[0]);if configured is error then window.shutdown();match.shutdown(state);return configured end if
   selected=worldSelection.prepareCached(worldCache,selectionCamera(view),worldConfig);if selected is error then window.shutdown();match.shutdown(state);return selected end if
   skyFlags=array(map.counts[1],false);dlightReceiveFlags=array(map.counts[1],false)
-  for textureIndex=0 to map.counts[1]-1 mapShader=materials.shaderName(map,textureIndex);if mapShader is error then window.shutdown();match.shutdown(state);return mapShader end if;skyFlags[textureIndex]=playableSky.isSkyShaderIndexed(scripts[0],mapShader);surfaceFlags=materials.shaderSurfaceFlags(map,textureIndex);if surfaceFlags is error then window.shutdown();match.shutdown(state);return surfaceFlags end if;dlightReceiveFlags[textureIndex]=not skyFlags[textureIndex] and (surfaceFlags&0x20000)==0 end for
+  for textureIndex=0 to map.counts[1]-1
+    mapShader=materials.shaderName(map,textureIndex);if mapShader is error then window.shutdown();match.shutdown(state);return mapShader end if
+    surfaceFlags=materials.shaderSurfaceFlags(map,textureIndex);if surfaceFlags is error then window.shutdown();match.shutdown(state);return surfaceFlags end if
+    contentFlags=materials.shaderContentFlags(map,textureIndex);if contentFlags is error then window.shutdown();match.shutdown(state);return contentFlags end if
+    // Fog brushes define a volume, not opaque world geometry. Their visible
+    // BSP boundary must be skipped while ordinary faces inside still receive
+    // the fog overlay.
+    skyFlags[textureIndex]=playableSky.isSkyShaderIndexed(scripts[0],mapShader) or (contentFlags&64)!=0
+    dlightReceiveFlags[textureIndex]=not skyFlags[textureIndex] and (surfaceFlags&0x20000)==0
+  end for
   for each material in worldCatalog.materials if material.textureIndex>=0 and material.textureIndex<len(dlightReceiveFlags) and material.sort>3.0 then dlightReceiveFlags[material.textureIndex]=false end if end for
   retainedWorldCache=retainedWorld.createWithLighting(worldCache,worldCatalog,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,activeVertexLighting);if retainedWorldCache is error then window.shutdown();match.shutdown(state);return retainedWorldCache end if
   worldPrepared=retainedWorld.select(retainedWorldCache,selected);if worldPrepared is error then window.shutdown();match.shutdown(state);return worldPrepared end if;selectedFaces=selected.selection.faceIndexes
@@ -910,7 +917,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
     if uiFullscreen then
       reset=match.beginRendererFrame(state);if reset is error then window.shutdown();match.shutdown(state);return reset end if
     else
-      drawnFrame=drawFrame(state,clientClock,serverTime,demoTime);if drawnFrame is error then window.shutdown();match.shutdown(state);return drawnFrame end if
+      drawnFrame=drawFrame(state,clientClock,serverTime,demoTime,source==void);if drawnFrame is error then window.shutdown();match.shutdown(state);return drawnFrame end if
       gameView=largestView(state.context.renderViews);if gameView!=void then view=gameView end if
     end if
     afterCgame=window.milliseconds();cgameMs=cgameMs+afterCgame-afterGame

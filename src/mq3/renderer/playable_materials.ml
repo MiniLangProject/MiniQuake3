@@ -234,10 +234,17 @@ function shaderName(map,index)
   length=0;while length<SHADER_NAME_BYTES and map.data[offset+length]!=0 length=length+1 end while
   return decode(slice(map.data,offset,length))
 end function
-/// Computes `shaderSurfaceFlags` from `n.readI32(map.data,offset+68)` using `mq3.renderer.playable_materials.validMap`, `mq3.compat.numeric.readI32`.
+/// Reads the BSP shader's surface flags at byte 64 (before content flags).
 /// @param map Record providing `map.counts`, `map.offsets`, `map.data`.
 /// @param index Input tested by `not validMap(map) or index<0 or index>=map.counts[1]`.
 function shaderSurfaceFlags(map,index)
+  if not validMap(map) or index<0 or index>=map.counts[1] then return fail("shader index outside BSP") end if
+  offset=map.offsets[1]+index*SHADER_STRIDE;if offset<0 or offset+SHADER_STRIDE>len(map.data) then return fail("truncated BSP shader") end if
+  return n.readI32(map.data,offset+64)
+end function
+
+/// Reads the BSP shader's content flags at byte 68, including CONTENTS_FOG.
+function shaderContentFlags(map,index)
   if not validMap(map) or index<0 or index>=map.counts[1] then return fail("shader index outside BSP") end if
   offset=map.offsets[1]+index*SHADER_STRIDE;if offset<0 or offset+SHADER_STRIDE>len(map.data) then return fail("truncated BSP shader") end if
   return n.readI32(map.data,offset+68)

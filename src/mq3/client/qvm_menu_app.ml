@@ -197,13 +197,10 @@ end function
 /// @param session Mutable QVM menu app record/storage; this routine assigns `session.action`.
 /// @param qvmRoot Directory containing the retail QVM bytecode files.
 function loadLocalMatch(archive,session,qvmRoot)
-  opened=window.open(session.videoWidth,session.videoHeight);if opened is error then return opened end if
   screen=mapLoading.create(archive,session.mapName,"localhost",true);if screen is error then return screen end if
-  progress=try(mapLoading.show(screen,"maps/"+session.mapName+".bsp",session.videoWidth,session.videoHeight,void,false))
-  if progress is error or not progress then mapLoading.release(screen);if progress is error then return progress end if;session.action="quit";return 0 end if
   selectedMap=try(loadMap(archive,session.dataRoot,session.mapName))
   if selectedMap is error then mapLoading.release(screen);return selectedMap end if
-  result=try(gameApp.runMatchWithLoading(archive,selectedMap,session.mapName,qvmRoot,-1,session.settings,session,void,screen,session.videoWidth,session.videoHeight))
+  result=try(gameApp.runMatchWithLoading(archive,selectedMap,session.mapName,qvmRoot,-1,session.settings,session,void,screen))
   mapLoading.release(screen);return result
 end function
 

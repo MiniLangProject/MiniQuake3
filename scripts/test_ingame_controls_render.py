@@ -40,6 +40,9 @@ REPLAY_INPUT = """    // Test-only native replay: exact productive routing and r
       if frames%200==0 then replayEvents=replayEvents+[window.InputEvent(serverTime,window.INPUT_KEY,32,1)] end if
       if frames%200==10 then replayEvents=replayEvents+[window.InputEvent(serverTime,window.INPUT_KEY,32,0)] end if
       if frames%1000==0 then replayWeapon=49+(numeric.trunc32(frames/1000)%9);replayEvents=replayEvents+[window.InputEvent(serverTime,window.INPUT_KEY,replayWeapon,1),window.InputEvent(serverTime,window.INPUT_KEY,replayWeapon,0)] end if
+    else if replayMode=="fog" then
+      if frames==0 then cvar.set2(state.context.cvars,"sv_cheats","1",true) end if
+      if frames==30 then match.executeClientConsole(state,"setviewpos -192 -896 -232 90") end if
     end if
     if len(replayEvents)>0 and replayMode=="controls" then print "REPLAY input frame="+str(frames)+" catcher="+str(match.keyCatcher(state)) end if
     for each replayEvent in replayEvents replayApplied=applyInputEvent(inputBridge,state,replayEvent);if replayApplied is error then return replayApplied end if end for
@@ -47,6 +50,15 @@ REPLAY_INPUT = """    // Test-only native replay: exact productive routing and r
 REPLAY_PRESENT = """    if created!=void and (created.buttons&1)!=0 then replayAttackCommands=replayAttackCommands+1 end if
     replayPosition=state.context.latestSnapshot.playerState.origin
     if replayPosition!=replayLastPosition then replayPositionChanges=replayPositionChanges+1;replayLastPosition=[replayPosition[0],replayPosition[1],replayPosition[2]] end if
+    replayMainView=largestView(state.context.renderViews)
+    if replayMainView!=void then
+      replayCamera=replayMainView.refdef.vieworg;if replayLastCamera==void or replayCamera!=replayLastCamera then replayCameraChanges=replayCameraChanges+1;replayLastCamera=[replayCamera[0],replayCamera[1],replayCamera[2]] end if
+      replayLag=state.context.latestSnapshot.serverTime-replayMainView.refdef.time
+      if replayLag>=0 and replayLag<=50 then replayInterpolatedFrames=replayInterpolatedFrames+1 end if
+      if replayLag<replayLagMinimum then replayLagMinimum=replayLag end if
+      if replayLag>replayLagMaximum then replayLagMaximum=replayLag end if
+      if frames==16 or frames==100 or frames==500 then print "REPLAY clock frame="+str(frames)+" host="+str(serverTime)+" snapshot="+str(state.context.latestSnapshot.serverTime)+" cgame="+str(replayMainView.refdef.time)+" lag="+str(replayLag) end if
+    end if
     replayAmmo=state.context.latestSnapshot.playerState.ammo[2];if replayAmmo<replayLastAmmo then replayAmmoDecreases=replayAmmoDecreases+1 end if;replayLastAmmo=replayAmmo
     if frames==16 or frames%500==0 then print "REPLAY presented frame="+str(frames)+" mode="+replayMode+" views="+str(len(preparedViews))+" textures="+str(len(qvmCatalog.textures))+" hudTextures="+str(len(hudCatalog.textures))+" heap_used="+str(heap_bytes_used())+" heap_committed="+str(heap_bytes_committed())+" gc_cycles="+str(gc_stat(0))+" gc_live="+str(gc_stat(1))+" gc_reclaimed="+str(gc_stat(2))+" gc_background="+str(gc_stat(16))+" simulation_ms="+str(simulationMs)+" geometry_ms="+str(geometryMs)+" render_ms="+str(renderMs) end if
     if replayMode=="controls" and frames==16 then
@@ -159,6 +171,16 @@ def add_qvm_profile(text: str, loop: str, finish: str, slow: str, profile_frame:
 
 def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_frame: int, profile_min_ms: int = 50) -> Path:
     source = app.read_text(encoding="utf-8")
+    video = "  mode=desktopVideo.open(state.context.cvars);"
+    override = '''  replayWidth=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_width")
+  replayHeight=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_height")
+  if replayWidth>=160 and replayHeight>=120 then
+    cvar.set2(state.context.cvars,"r_mode","-1",true)
+    cvar.set2(state.context.cvars,"r_customwidth",str(replayWidth),true)
+    cvar.set2(state.context.cvars,"r_customheight",str(replayHeight),true)
+  end if
+'''
+    source = replace_boundary(source, video, override + video)
     before = "    inputCommands.execute(state.context.commandState)\n"
     after = "    window.present();renderMs=renderMs+window.milliseconds()-afterBatch;frames=frames+1\n"
     if source.count(before) != 1 or source.count(after) != 1:
@@ -171,10 +193,10 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
     text = text.replace(slow, REPLAY_SLOW + slow)
     loop = "  while not window.shouldClose() and not quitRequested and (maxFrames<0 or frames<maxFrames)\n"
     assert text.count(loop) == 1
-    text = text.replace(loop, "  replayPausedTime=-1;replayPositionChanges=0;replayAttackCommands=0;replayAmmoDecreases=0;replayLastPosition=state.context.latestSnapshot.playerState.origin;replayLastAmmo=state.context.latestSnapshot.playerState.ammo[2]\n" + loop)
+    text = text.replace(loop, "  replayPausedTime=-1;replayPositionChanges=0;replayCameraChanges=0;replayInterpolatedFrames=0;replayLagMinimum=999999;replayLagMaximum=-999999;replayLastCamera=void;replayAttackCommands=0;replayAmmoDecreases=0;replayLastPosition=state.context.latestSnapshot.playerState.origin;replayLastAmmo=state.context.latestSnapshot.playerState.ammo[2]\n" + loop)
     finish = "  loopElapsedMs=frameTiming.elapsed(realStart,window.milliseconds())\n"
     assert text.count(finish) == 1
-    text = text.replace(finish, '  print "REPLAY movement positions="+str(replayPositionChanges)+" attacks="+str(replayAttackCommands)+" ammoDecreases="+str(replayAmmoDecreases)\n' + finish)
+    text = text.replace(finish, '  print "REPLAY movement positions="+str(replayPositionChanges)+" attacks="+str(replayAttackCommands)+" ammoDecreases="+str(replayAmmoDecreases)+" cameraChanges="+str(replayCameraChanges)+" interpolationFrames="+str(replayInterpolatedFrames)+" lagMin="+str(replayLagMinimum)+" lagMax="+str(replayLagMaximum)+" bots="+str(state.context.botAllocations)+" routeBuilds="+str(state.context.aasRouteCache.weightedBuilds)+" routeFallbacks="+str(state.context.aasRouteCache.weightedFallbacks)\n' + finish)
     step = "    serverTime=hostTime;if not wasPaused then serverTime=serverTime+frameMsec end if\n"
     text = replace_boundary(text, loop, '  replayFixedStep=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_fixed_step")\n' + loop)
     text = replace_boundary(text, step, "    if replayFixedStep>0 then frameMsec=replayFixedStep end if\n" + step)
@@ -199,10 +221,14 @@ def archive_path(data_root: Path) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-root", type=Path, required=True)
-    parser.add_argument("--mode", choices=("controls", "moving"), default="controls")
+    parser.add_argument("--mode", choices=("controls", "moving", "fog"), default="controls")
     parser.add_argument("--frames", type=int, default=120)
-    parser.add_argument("--map", choices=("q3dm0", "q3dm1"), default="q3dm1")
+    parser.add_argument("--map", choices=("q3dm0", "q3dm1", "q3dm4"), default="q3dm1")
     parser.add_argument("--singleplayer", action="store_true", help="Spawn the original arena bot")
+    parser.add_argument("--bots", type=int, choices=(0, 1, 2, 3), default=0,
+                        help="Spawn this many named bots through the original addbot command")
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--max-work-ms", type=float, help="Optional latency acceptance for a moving replay")
     parser.add_argument("--published-compiler", action="store_true", help="Use the verified published compiler package")
     parser.add_argument("--fixed-step-ms", type=int, default=0,
@@ -291,7 +317,7 @@ def main() -> None:
         env["MQ3_QVM_PROFILE"] = "frame"
         env["MQ3_QVM_PROFILE_FILE"] = str(qvm_path)
     with log_path.open("w", encoding="utf-8") as trace:
-        result = subprocess.run([str(exe), str(archive), str(qvms), args.mode, str(args.frames), args.map, str(int(args.singleplayer)), str(args.fixed_step_ms)],
+        result = subprocess.run([str(exe), str(archive), str(qvms), args.mode, str(args.frames), args.map, str(int(args.singleplayer)), str(args.fixed_step_ms), str(args.bots), str(args.width), str(args.height)],
                                 cwd=native_dir, env=env, stdout=trace, stderr=subprocess.STDOUT, timeout=900)
     log = log_path.read_text(encoding="utf-8", errors="replace")
     passed = (result.returncode == 0 and "REPLAY presented frame=16" in log and
@@ -318,8 +344,8 @@ def main() -> None:
         passed = passed and "REPLAY Controls3D " in log
     if args.mode == "moving":
         movement = re.search(r"REPLAY movement positions=(\d+) attacks=(\d+) ammoDecreases=(\d+)", log)
-        passed = passed and movement is not None and all(int(value) > 0 for value in movement.groups())
-    report = {"passed": passed, "mode": args.mode, "map": args.map, "singleplayer": args.singleplayer, "frames": args.frames,
+        passed = passed and movement is not None and all(int(value) > 0 for value in movement.groups()[:2]) and (args.map == "q3dm4" or int(movement.group(3)) > 0)
+    report = {"passed": passed, "mode": args.mode, "map": args.map, "singleplayer": args.singleplayer, "bots": args.bots, "width": args.width, "height": args.height, "frames": args.frames,
               "fixed_step_ms": args.fixed_step_ms, "cpu_profile": args.cpu_profile,
               "qvm_profile": args.qvm_profile, "profile_frame": args.profile_frame, "profile_min_ms": args.profile_min_ms,
               "qvm_log_sha256": sha(qvm_path) if args.qvm_profile and qvm_path.is_file() else None,
