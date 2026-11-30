@@ -196,5 +196,5 @@ function clipScene(source,normal,dist)
   // scene and constrained again by its viewport. Preserve their closed side
   // topology here: clipping individual volume sides would open the volume and
   // corrupt the increment/decrement stencil count.
-  return sceneGeometry.Geometry(triangles.toArray(),triangles.len(),source.modelEntities,source.spriteEntities,source.polySurfaces,source.skippedInline,source.skippedUnsupported,source.sourceVertices,source.vertexTransforms,source.portals,source.culledInline,source.shadowTriangles,source.shadowTriangleCount)
+  return sceneGeometry.Geometry(triangles.toArray(),triangles.len(),source.modelEntities,source.spriteEntities,source.polySurfaces,source.skippedInline,source.skippedUnsupported,source.sourceVertices,source.vertexTransforms,source.portals,source.culledInline,source.shadowTriangles,source.shadowTriangleCount,void)
 end function

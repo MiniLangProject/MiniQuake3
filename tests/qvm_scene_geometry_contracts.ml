@@ -31,7 +31,7 @@ function main(args)
   modelPayload=basePayload([10.0,20.0,30.0]);scene.addEntity(state,0,modelPayload)
   spritePayload=basePayload([2.0,3.0,4.0]);n.writeU32(spritePayload,8,0);n.writeU32(spritePayload,112,9);wf(spritePayload,132,2.0);wf(spritePayload,136,0.0);scene.addEntity(state,2,spritePayload)
   verts=[scene.PolyVert([0.0,0.0,0.0],[0.0,0.0],[255,0,0,255]),scene.PolyVert([1.0,0.0,0.0],[1.0,0.0],[0,255,0,255]),scene.PolyVert([0.0,1.0,0.0],[0.0,1.0],[0,0,255,255])]
-  pooledPoly=scene.Poly(7,verts,0);pooled=geometry.Geometry(array(1,void),0,0,0,0,0,0,0,0,[],0,[],0)
+  pooledPoly=scene.Poly(7,verts,0);pooled=geometry.Geometry(array(1,void),0,0,0,0,0,0,0,0,[],0,[],0,void)
   firstPoly=geometry.appendPolyTriangle(pooled,pooledPoly,verts[0],verts[1],verts[2]);if firstPoly is error then return firstPoly end if
   target=pooled.triangles[0]
   count=count+req(target.positions==[verts[0].xyz,verts[1].xyz,verts[2].xyz] and target.colors==[verts[0].modulate,verts[1].modulate,verts[2].modulate] and target.shaderHandle==7 and target.lightmapIndex==-1,"direct poly append matches new triangle defaults")
@@ -148,6 +148,10 @@ function main(args)
   count=count+req(cache.transformMisses==2 and cache.transformHits==2,"persistent transform cache reuses both entities")
   reused=geometry.buildRecordsWithFrameCacheReuse(scene.sceneEntities(cachedState),scene.scenePolys(cachedState),["model"],[fixtureModel()],refdef,8,cache,void,repeated);if reused is error then return reused end if
   count=count+req(reused==repeated and reused.triangles[0].positions[0]==[2.0,2.0,3.0] and reused.triangles[1].positions[0]==[5.0,5.0,6.0],"retained geometry storage preserves exact model output")
+  firstOnly=[scene.sceneEntities(cachedState)[0]];shrunk=geometry.buildRecordsWithFrameCacheReuse(firstOnly,[],["model"],[fixtureModel()],refdef,8,cache,void,reused);if shrunk is error then return shrunk end if
+  count=count+req(len(shrunk.triangles)==1 and shrunk.triangleCount==1 and shrunk.triangles[0].positions[0]==[2.0,2.0,3.0],"smaller scene keeps exact geometry and no stale second entity")
+  grown=geometry.buildRecordsWithFrameCacheReuse(scene.sceneEntities(cachedState),[],["model"],[fixtureModel()],refdef,8,cache,void,shrunk);if grown is error then return grown end if
+  count=count+req(len(grown.triangles)==2 and grown.triangleCount==2 and grown.triangles[0].positions[0]==[2.0,2.0,3.0] and grown.triangles[1].positions[0]==[5.0,5.0,6.0],"larger scene refills retained triangle slots in entity order")
   transform=geometry.TransformEntry(1,0,0,0,0.0,[0.0,0.0,0.0],refdef.viewaxis,[[0.0,0.0,0.0]],[[1.0,0.0,0.0]],void,void,void,-1,void)
   sampleA=lightGrid.Sample([10.0,20.0,30.0],[100.0,0.0,0.0],[1.0,0.0,0.0],1.0);colorsA=geometry.cachedVertexColors(transform,sampleA,200);colorsAgain=geometry.cachedVertexColors(transform,sampleA,200)
   count=count+req(colorsA==[[110,20,30,200]] and colorsAgain==colorsA,"identical entity lighting reuses byte-identical vertex colors")

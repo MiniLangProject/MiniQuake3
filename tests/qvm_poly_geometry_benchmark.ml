@@ -13,7 +13,7 @@ function main(args)
     vertices=[scene.PolyVert([index*1.0,0.0,0.0],[0.0,0.0],[255,40,20,255]),scene.PolyVert([index*1.0+1.0,0.0,0.0],[1.0,0.0],[255,40,20,255]),scene.PolyVert([index*1.0,1.0,0.0],[0.0,1.0],[255,40,20,255])]
     polygons[index]=scene.Poly(7,vertices,0)
   end for
-  output=geometry.Geometry(array(POLYS,void),0,0,0,0,0,0,0,0,[],0,[],0)
+  output=geometry.Geometry(array(POLYS,void),0,0,0,0,0,0,0,0,[],0,[],0,void)
   startGc=gc_stat(0);started=time.ticks()
   for frame=0 to FRAMES-1
     output.triangleCount=0;output.polySurfaces=0

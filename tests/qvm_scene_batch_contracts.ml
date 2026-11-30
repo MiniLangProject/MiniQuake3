@@ -88,7 +88,7 @@ function main(args)
   rejectedShadow=sourceTriangle(14.0,white,white,0);rejectedShadow.shaderName=sceneBatch.PROJECTION_SHADOW_SHADER;shadowPolicy=catalogFor([sourceTriangle(13.0,white,white,0),rejectedShadow],[]);shadowPrepared=sceneBatch.build(shadowPolicy);if shadowPrepared is error then return shadowPrepared end if
   count=count+require(shadowPrepared.geometry.triangleCount==1 and shadowPrepared.geometry.triangles[0].vertices[0].position[0]==13.0,"material-rejected projection shadow is omitted instead of rendered as fallback geometry")
 
-  opaqueSource=sourceTriangle(15.0,white,white,1);opaqueSource.fogIndex= -1;shadowSide=sceneGeometry.ShadowTriangle([[15.0,0.0,0.0],[15.0,0.0,-512.0],[15.0,1.0,0.0]],0,0);shadowScene=sceneGeometry.Geometry([],0,1,0,0,0,0,3,3,[],0,[shadowSide],1)
+  opaqueSource=sourceTriangle(15.0,white,white,1);opaqueSource.fogIndex= -1;shadowSide=sceneGeometry.ShadowTriangle([[15.0,0.0,0.0],[15.0,0.0,-512.0],[15.0,1.0,0.0]],0,0);shadowScene=sceneGeometry.Geometry([],0,1,0,0,0,0,3,3,[],0,[shadowSide],1,void)
   opaqueCatalog=catalogFor([opaqueSource],[material]);stencilPrepared=sceneBatch.buildWithGeometry(opaqueCatalog,shadowScene);if stencilPrepared is error then return stencilPrepared end if
   count=count+require(stencilPrepared.shadowCount==1 and stencilPrepared.shadowBatch.count==1,"opaque unfogged MD3 surfaces reach the retained stencil batch")
   opaqueCatalog.materials[0].sort=9.0;stencilRefreshed=sceneBatch.refreshWithGeometry(stencilPrepared,opaqueCatalog,shadowScene);if stencilRefreshed is error then return stencilRefreshed end if
@@ -97,7 +97,7 @@ function main(args)
   count=count+require(foggedPrepared.shadowCount==0,"fogged MD3 surfaces do not enter the stencil volume batch")
   material.sort=3.0;foggedSource.entityIndex=1
   mixedCatalog=catalogFor([opaqueSource,foggedSource],[material]);foggedSide=sceneGeometry.ShadowTriangle([[16.0,0.0,0.0],[16.0,0.0,-512.0],[16.0,1.0,0.0]],1,0)
-  mixedScene=sceneGeometry.Geometry([],0,2,0,0,0,0,6,6,[],0,[shadowSide,foggedSide],2)
+  mixedScene=sceneGeometry.Geometry([],0,2,0,0,0,0,6,6,[],0,[shadowSide,foggedSide],2,void)
   mixedPrepared=sceneBatch.buildWithGeometry(mixedCatalog,mixedScene);if mixedPrepared is error then return mixedPrepared end if
   count=count+require(mixedPrepared.shadowCount==1 and mixedPrepared.shadowBatch.count==1,"shadow policy lookup keeps opaque and fogged entities with the same surface number distinct")
 

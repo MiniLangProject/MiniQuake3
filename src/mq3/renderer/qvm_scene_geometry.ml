@@ -109,7 +109,7 @@ struct ShadowEdge
   /// Whether the shadow triangle faces the light.
   facing
 end struct
-/// Data record for `mq3.renderer.qvm_scene_geometry.Geometry`; groups `triangles`, `triangleCount`, `modelEntities`, `spriteEntities`, `polySurfaces`, `skippedInline`, and 7 further fields.
+/// Data record for `mq3.renderer.qvm_scene_geometry.Geometry`; groups renderable triangles, counters, portals, shadows and view-local decoder scratch.
 struct Geometry
   /// Triangle records or index triplets represented by this geometry.
   triangles
@@ -137,6 +137,8 @@ struct Geometry
   shadowTriangles
   /// Number of triangles collected for shadow rendering.
   shadowTriangleCount
+  /// Decoder-owned entity records reused by this view on its next frame.
+  decodedScratch
 end struct
 /// Data record for `mq3.renderer.qvm_scene_geometry.InlineModel`; groups `index`, `renderData`, `shaderNames`, `bounds`, `dynamicLightFlags`.
 struct InlineModel
@@ -574,6 +576,29 @@ function decodeEntities(entities)
   for each value in entities decoded=sceneQueue.decodeEntity(value);if decoded is error then return decoded end if;result[index]=decoded;index=index+1 end for
   return result
 end function
+/// Reuses decoder-owned records for the same view while preserving exact input length.
+/// @param entities Packed scene entity records.
+/// @param previous Scratch array from the previous frame of this view, or void.
+function decodeEntitiesInto(entities,previous)
+  count=len(entities);result=previous
+  if result==void or len(result)!=count then
+    result=array(count,void)
+    if previous!=void then shared=len(previous);if count<shared then shared=count end if;if shared>0 then for index=0 to shared-1 result[index]=previous[index] end for end if end if
+  end if
+  if count>0 then for index=0 to count-1 decoded=sceneQueue.decodeEntityInto(entities[index],result[index]);if decoded is error then return decoded end if;result[index]=decoded end for end if
+  return result
+end function
+/// Preserves owned triangle records when the next scene needs a different exact-size array.
+/// @param previous Prior view geometry, or void.
+/// @param capacity Exact triangle count planned for the new view.
+function retainedTriangleStorage(previous,capacity)
+  result=array(capacity,void)
+  if previous!=void and previous.triangles!=void then
+    shared=len(previous.triangles);if capacity<shared then shared=capacity end if
+    if shared>0 then for index=0 to shared-1 result[index]=previous.triangles[index] end for end if
+  end if
+  return result
+end function
 /// Computes `inlineCulled` from `result==viewMath.CULL_OUT` using `mq3.renderer.view_math.orientation`, `mq3.renderer.view_math.cullLocalBox`.
 /// @param decoded Record providing `decoded.origin`, `decoded.axis`.
 /// @param model Indexed input read at `0`.
@@ -972,13 +997,15 @@ end function
 /// @param lodBias Value forwarded as `lodBias` to `mq3.renderer.qvm_scene_geometry.plannedDecodedTrianglesModeFogLod`.
 function buildRecordsFrameCachedLitReuseModeShadowFogLod(entities,polys,assetKinds,modelAssets,refdef,maxTrianglesPerSurface,cache,normalTable,grid,previous,isPortal,frustum,shadowMode,fogCatalog,noWorldModel,lodScale,lodBias)
   if entities==void or polys==void or assetKinds==void or modelAssets==void or maxTrianglesPerSurface<0 then return fail("invalid build input") end if
-  decodedEntities=decodeEntities(entities);if decodedEntities is error then return decodedEntities end if
+  oldDecoded=void;if previous!=void then oldDecoded=previous.decodedScratch end if
+  decodedEntities=decodeEntitiesInto(entities,oldDecoded);if decodedEntities is error then return decodedEntities end if
   plans=array(len(decodedEntities),void)
   capacity=plannedDecodedTrianglesModeFogLod(decodedEntities,polys,assetKinds,modelAssets,maxTrianglesPerSurface,isPortal,frustum,fogCatalog,noWorldModel,refdef,lodScale,lodBias,shadowMode,plans);if capacity is error then return capacity end if
   shadowCapacity=stencilShadowCapacity(decodedEntities,assetKinds,modelAssets,maxTrianglesPerSurface,isPortal,frustum,shadowMode,fogCatalog,noWorldModel,refdef,lodScale,lodBias);if shadowCapacity is error then return shadowCapacity end if
   output=void
   if previous!=void and previous.triangles!=void and len(previous.triangles)==capacity and previous.shadowTriangles!=void and len(previous.shadowTriangles)==shadowCapacity then output=previous;output.triangleCount=0;output.modelEntities=0;output.spriteEntities=0;output.polySurfaces=0;output.skippedInline=0;output.skippedUnsupported=0;output.sourceVertices=0;output.vertexTransforms=0;output.portals=[];output.culledInline=0;output.shadowTriangleCount=0
-  else output=Geometry(array(capacity,void),0,0,0,0,0,0,0,0,[],0,array(shadowCapacity,void),0) end if
+  else output=Geometry(retainedTriangleStorage(previous,capacity),0,0,0,0,0,0,0,0,[],0,array(shadowCapacity,void),0,void) end if
+  output.decodedScratch=decodedEntities
   entityIndex=0
   for each decoded in decodedEntities
     if entityPolicy.isPortalMarker(decoded.reType) then output.portals=output.portals+[decoded]

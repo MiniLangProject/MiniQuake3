@@ -12,7 +12,7 @@ function reuseTransform(normals)
   return reuseGeo.TransformEntry(1,0,0,0,0.0,[0.0,0.0,0.0],[[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]],[],normals,void,void,void,-1,void)
 end function
 function main(args)
-  count=0;output=reuseGeo.Geometry(array(1,void),0,0,0,0,0,0,0,0,[],0,[],0)
+  count=0;output=reuseGeo.Geometry(array(1,void),0,0,0,0,0,0,0,0,[],0,[],0,void)
   added=reuseAppendModel(output);if added is error then return added end if
   target=output.triangles[0];oldModelUvs=target.lightmapCoords
   count=count+reuseCheck(target.vertexIds==[0,1,2] and target.lightmapCoords==[[0.0,0.0],[0.0,0.0],[0.0,0.0]],"fresh MD3 target owns zero lightmap coordinates")

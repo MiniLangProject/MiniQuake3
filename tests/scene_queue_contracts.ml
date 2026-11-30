@@ -65,6 +65,15 @@ function main(args)
   count=count+req(decoded.skinNum==6 and decoded.customSkin==7 and decoded.customShader==8,"decoded materials")
   count=count+req(decoded.shaderRGBA==[10,20,30,40] and decoded.shaderTexCoord==[0.5,0.75],"decoded shader values")
   count=count+req(decoded.shaderTime==1.5 and decoded.radius==16.0 and decoded.rotation==45.0,"decoded sprite values")
+  retainedOrigin=decoded.origin;retainedAxis=decoded.axis[0];retainedColor=decoded.shaderRGBA
+  replacement=bytes(140,0);n.writeU32(replacement,4,3);n.writeU32(replacement,8,29)
+  for index=0 to len(offsets)-1 n.writeU32(replacement,offsets[index],n.floatBits(values[index]+7.0)) end for
+  n.writeU32(replacement,64,0);n.writeU32(replacement,80,12);n.writeU32(replacement,96,11);n.writeU32(replacement,100,n.floatBits(0.75));n.writeU32(replacement,104,13);n.writeU32(replacement,108,14);n.writeU32(replacement,112,15)
+  replacement[116]=50;replacement[117]=60;replacement[118]=70;replacement[119]=80;n.writeU32(replacement,120,n.floatBits(0.25));n.writeU32(replacement,124,n.floatBits(0.125));n.writeU32(replacement,128,n.floatBits(2.5));n.writeU32(replacement,132,n.floatBits(24.0));n.writeU32(replacement,136,n.floatBits(90.0))
+  fresh=scene.decodeEntity(scene.RefEntity(1,replacement,false));reused=scene.decodeEntityInto(scene.RefEntity(1,replacement,false),decoded)
+  count=count+req(reused.reType==fresh.reType and reused.renderfx==fresh.renderfx and reused.hModel==fresh.hModel and reused.lightingOrigin==fresh.lightingOrigin and reused.shadowPlane==fresh.shadowPlane and reused.axis==fresh.axis and reused.nonNormalizedAxes==fresh.nonNormalizedAxes and reused.origin==fresh.origin and reused.frame==fresh.frame and reused.oldorigin==fresh.oldorigin and reused.oldframe==fresh.oldframe and reused.backlerp==fresh.backlerp and reused.skinNum==fresh.skinNum and reused.customSkin==fresh.customSkin and reused.customShader==fresh.customShader and reused.shaderRGBA==fresh.shaderRGBA and reused.shaderTexCoord==fresh.shaderTexCoord and reused.shaderTime==fresh.shaderTime and reused.radius==fresh.radius and reused.rotation==fresh.rotation,"reused decode matches every fresh field")
+  count=count+req(retainedOrigin==fresh.origin and retainedAxis==fresh.axis[0] and retainedColor==fresh.shaderRGBA,"reused decode keeps nested view storage")
   count=count+req(try(scene.decodeEntity(scene.RefEntity(0,bytes(139,0),false))) is error,"short refEntity rejected")
+  count=count+req(try(scene.decodeEntityInto(scene.RefEntity(0,bytes(139,0),false),reused)) is error and reused.origin==fresh.origin,"short reusable decode leaves target unchanged")
   print "PASS: "+str(count)+" scene queue contracts";return 0
 end function

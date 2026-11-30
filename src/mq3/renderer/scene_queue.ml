@@ -257,12 +257,35 @@ end function
 function payloadVector(payload,offset)
   return [n.bitsFloat(n.readI32(payload,offset)),n.bitsFloat(n.readI32(payload,offset+4)),n.bitsFloat(n.readI32(payload,offset+8))]
 end function
+/// Rewrites a decoder-owned three-component vector without allocating another array.
+function payloadVectorInto(payload,offset,target)
+  target[0]=n.bitsFloat(n.readI32(payload,offset));target[1]=n.bitsFloat(n.readI32(payload,offset+4));target[2]=n.bitsFloat(n.readI32(payload,offset+8))
+  return target
+end function
 /// Builds `mq3.renderer.scene_queue.DecodedRefEntity` for `mq3.renderer.scene_queue.decodeEntity`.
 /// @param value Record providing `value.payload`, `value.reType`.
 function decodeEntity(value)
   if value==void or typeof(value.payload)!="bytes" or len(value.payload)!=140 then return error(3471,"scene queue: invalid refEntity payload") end if
   data=value.payload;axes=[payloadVector(data,28),payloadVector(data,40),payloadVector(data,52)]
   return DecodedRefEntity(value.reType,n.readI32(data,4),n.readI32(data,8),payloadVector(data,12),n.bitsFloat(n.readI32(data,24)),axes,n.readI32(data,64)!=0,payloadVector(data,68),n.readI32(data,80),payloadVector(data,84),n.readI32(data,96),n.bitsFloat(n.readI32(data,100)),n.readI32(data,104),n.readI32(data,108),n.readI32(data,112),[data[116],data[117],data[118],data[119]],[n.bitsFloat(n.readI32(data,120)),n.bitsFloat(n.readI32(data,124))],n.bitsFloat(n.readI32(data,128)),n.bitsFloat(n.readI32(data,132)),n.bitsFloat(n.readI32(data,136)))
+end function
+/// Updates a view-owned decoded entity in place; a missing target uses the ordinary decoder.
+/// @param value Packed 140-byte refEntity_t source.
+/// @param target Previously decoded entity owned by this view, or void.
+function decodeEntityInto(value,target)
+  if target==void then return decodeEntity(value) end if
+  if value==void or typeof(value.payload)!="bytes" or len(value.payload)!=140 then return error(3471,"scene queue: invalid refEntity payload") end if
+  data=value.payload
+  target.reType=value.reType;target.renderfx=n.readI32(data,4);target.hModel=n.readI32(data,8)
+  payloadVectorInto(data,12,target.lightingOrigin);target.shadowPlane=n.bitsFloat(n.readI32(data,24))
+  payloadVectorInto(data,28,target.axis[0]);payloadVectorInto(data,40,target.axis[1]);payloadVectorInto(data,52,target.axis[2])
+  target.nonNormalizedAxes=n.readI32(data,64)!=0;payloadVectorInto(data,68,target.origin);target.frame=n.readI32(data,80)
+  payloadVectorInto(data,84,target.oldorigin);target.oldframe=n.readI32(data,96);target.backlerp=n.bitsFloat(n.readI32(data,100))
+  target.skinNum=n.readI32(data,104);target.customSkin=n.readI32(data,108);target.customShader=n.readI32(data,112)
+  target.shaderRGBA[0]=data[116];target.shaderRGBA[1]=data[117];target.shaderRGBA[2]=data[118];target.shaderRGBA[3]=data[119]
+  target.shaderTexCoord[0]=n.bitsFloat(n.readI32(data,120));target.shaderTexCoord[1]=n.bitsFloat(n.readI32(data,124))
+  target.shaderTime=n.bitsFloat(n.readI32(data,128));target.radius=n.bitsFloat(n.readI32(data,132));target.rotation=n.bitsFloat(n.readI32(data,136))
+  return target
 end function
 
 /// Queues a positive-intensity dynamic light when registered, within capacity, and allowed by the hardware policy.
