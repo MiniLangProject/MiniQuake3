@@ -30,6 +30,18 @@ The longer 6,000-frame comparison checks whether the 10 ms heap continues growin
 
 Both 6,000-frame runs matched the gameplay counters: 1,314 position changes, 3,000 attacks, 260 ammo decreases, 3,427 camera changes, 6,000 interpolated frames, 51 route builds and 16 fallbacks. The one-millisecond P99 difference is at the clock's resolution and does not establish a smoother game.
 
+## Higher-grant follow-up
+
+At the user's request, the same 6,000-frame replay was repeated with 15 and 20 ms grants. A separate, memory-intensive compiler was running on the host during these runs. The 1.3.9 control was repeated under that load; timings across the three runs remain subject to changing contention and should not be compared directly with the earlier, quieter runs.
+
+| Run with concurrent host load | FPS | Work P95 | Work P99 | Committed heap at frame 6000 | Longest GC pause |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1.3.9, normal | 67.94 | 28 ms | 43 ms | 432 MiB | 27.6 ms |
+| 1.3.15, 15,000 µs/frame | 66.47 | 28 ms | 42 ms | 480 MiB | 30.5 ms |
+| 1.3.15, 20,000 µs/frame | 66.67 | 29 ms | 44 ms | 464 MiB | 28.3 ms |
+
+Both higher-grant heaps plateaued by frame 5000. Their completed GC cycles at frame 6000 were 118 and 120, close to the normal run's 122. All three runs passed with identical gameplay counters. A larger grant lets the collector keep up and nearly removes the memory penalty, but also removes the measured P99 advantage; the slight differences fall within test resolution and host-load variation. The decision to retain the pinned, unrestricted 1.3.9 runtime stands.
+
 **Decision:** Keep the playable build on MiniLang 1.3.9 with unrestricted concurrent GC. No tested fixed frame grant combines a reliable frame-time gain with bounded memory in this workload. The replay harness retains an opt-in compiler root, a `gc_frame_step` injection, and GC diagnostics so later compiler releases or adaptive policies can be tested against the same gameplay path.
 
 ## Reproduction
