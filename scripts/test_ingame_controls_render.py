@@ -142,6 +142,56 @@ CPU_FINISH = """    replayCpuFrame=0
     end if
 """
 
+PRESENT_HELPERS = """extern function replayCounter(output as bytes) from "kernel32.dll" symbol "QueryPerformanceCounter" returns i32
+extern function replayFrequency(output as bytes) from "kernel32.dll" symbol "QueryPerformanceFrequency" returns i32
+
+function replayQpc(buffer)
+  if replayCounter(buffer)==0 then return error(7696,"could not sample presentation counter") end if
+  return numeric.readU32(buffer,0)+numeric.readU32(buffer,4)*4294967296
+end function
+
+function replayMicroseconds(ticks,frequency) return numeric.trunc32(ticks*1000000.0/frequency) end function
+
+"""
+
+PRESENT_INIT = """  replayQpcBuffer=bytes(8,0);replayQpcFrequencyBuffer=bytes(8,0)
+  if replayFrequency(replayQpcFrequencyBuffer)==0 then return fail("could not read presentation counter frequency") end if
+  replayQpcRate=numeric.readU32(replayQpcFrequencyBuffer,0)+numeric.readU32(replayQpcFrequencyBuffer,4)*4294967296
+  replayLastPresentTick=0;replayLastGcPause=gc_stat(18)
+  replayPresentIntervals=array(maxFrames,0);replayPresentCalls=array(maxFrames,0)
+  replayPresentPre=array(maxFrames,0);replayPresentTail=array(maxFrames,0)
+  replayPresentGc=array(maxFrames,0);replayPresentWorker=array(maxFrames,0)
+  replayPresentUpload=array(maxFrames,0);replayPresentDraw=array(maxFrames,0)
+  replayPresentWork=array(maxFrames,0)
+"""
+
+PRESENT_LOOP = """    replayLoopStartedTick=replayQpc(replayQpcBuffer)
+    replayPresentWorkerBefore=workerWaitMs;replayPresentUploadBefore=textureUploadMs;replayPresentDrawBefore=draw3dMs
+"""
+
+PRESENT_BEFORE = """    replayPresentAtTick=replayQpc(replayQpcBuffer)
+    if replayLastPresentTick!=0 then
+      replayPresentIntervals[frames]=replayMicroseconds(replayPresentAtTick-replayLastPresentTick,replayQpcRate)
+      replayPresentTail[frames]=replayMicroseconds(replayLoopStartedTick-replayLastPresentTick,replayQpcRate)
+    end if
+    replayPresentPre[frames]=replayMicroseconds(replayPresentAtTick-replayLoopStartedTick,replayQpcRate)
+    replayLastPresentTick=replayPresentAtTick
+    replayGcNow=gc_stat(18);replayPresentGc[frames]=replayGcNow-replayLastGcPause;replayLastGcPause=replayGcNow
+    replayPresentWorker[frames]=workerWaitMs-replayPresentWorkerBefore
+    replayPresentUpload[frames]=textureUploadMs-replayPresentUploadBefore
+    replayPresentDraw[frames]=draw3dMs-replayPresentDrawBefore
+"""
+
+PRESENT_AFTER = """    replayPresentAfterTick=replayQpc(replayQpcBuffer)
+    replayPresentCalls[frames]=replayMicroseconds(replayPresentAfterTick-replayPresentAtTick,replayQpcRate)
+"""
+
+PRESENT_REPORT = """  print "PRESENT_FREQUENCY ticks_per_second="+str(replayQpcRate)
+  for replayPresentIndex=1 to frames-1
+    print "PRESENT_FRAME frame="+str(replayPresentIndex+1)+" interval_us="+str(replayPresentIntervals[replayPresentIndex])+" call_us="+str(replayPresentCalls[replayPresentIndex])+" pre_us="+str(replayPresentPre[replayPresentIndex])+" prior_tail_us="+str(replayPresentTail[replayPresentIndex])+" work_ms="+str(replayPresentWork[replayPresentIndex])+" gc_pause_ticks="+str(replayPresentGc[replayPresentIndex])+" worker_wait_ms="+str(replayPresentWorker[replayPresentIndex])+" texture_upload_ms="+str(replayPresentUpload[replayPresentIndex])+" draw3d_ms="+str(replayPresentDraw[replayPresentIndex])
+  end for
+"""
+
 
 def replace_boundary(text: str, anchor: str, replacement: str) -> str:
     if text.count(anchor) != 1:
@@ -179,6 +229,25 @@ def add_cpu_profile(text: str, loop: str, finish: str, slow: str, profile_min_ms
     return replace_boundary(text, finish, finish + result)
 
 
+def add_present_profile(text: str, loop: str, finish: str) -> str:
+    """Record QPC intervals at the productive SwapBuffers call without per-frame logging."""
+    text = replace_boundary(text, "function fail(message)", PRESENT_HELPERS + "function fail(message)")
+    text = replace_boundary(text, loop, PRESENT_INIT + loop)
+    text = replace_boundary(text, loop, loop + PRESENT_LOOP)
+    normal_present = "    window.present();renderMs=renderMs+window.milliseconds()-afterBatch;frames=frames+1\n"
+    paced_present = "    window.present()\n"
+    if normal_present in text:
+        text = replace_boundary(text, normal_present,
+                                PRESENT_BEFORE + "    window.present()\n" + PRESENT_AFTER +
+                                "    renderMs=renderMs+window.milliseconds()-afterBatch;frames=frames+1\n")
+    else:
+        text = replace_boundary(text, paced_present,
+                                PRESENT_BEFORE + paced_present + PRESENT_AFTER)
+    completed = "audioMs=audioMs+window.milliseconds()-audioStartedAt;elapsedFrameMs=window.milliseconds()-startedAt;totalMs=totalMs+elapsedFrameMs"
+    text = replace_boundary(text, completed, completed + ";replayPresentWork[frames-1]=elapsedFrameMs")
+    return replace_boundary(text, finish, PRESENT_REPORT + finish)
+
+
 def add_qvm_profile(text: str, loop: str, finish: str, slow: str, profile_frame: int, profile_min_ms: int) -> str:
     declaration = ('extern function replayQvmProfileFrame(frame as i32,workMs as i32,minimumWorkMs as i32) '
                    'from "miniquake3_qvm.dll" symbol "mq3_qvm_profile_frame" returns i32\n\n')
@@ -213,7 +282,8 @@ def generate_worker_profile(out: Path, source: Path) -> Path:
 
 
 def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_frame: int,
-             profile_min_ms: int = 50, gc_frame_step: bool = False) -> Path:
+             profile_min_ms: int = 50, gc_frame_step: bool = False,
+             present_profile: bool = False, swap_override: bool = False) -> Path:
     source = app.read_text(encoding="utf-8")
     video = "  if mode==void then mode=desktopVideo.open(state.context.cvars) end if"
     override = '''  replayWidth=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_width")
@@ -224,12 +294,19 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
     cvar.set2(state.context.cvars,"r_customheight",str(replayHeight),true)
   end if
 '''
+    if swap_override:
+        override += '''  replaySwapSetting=replayProcess.environment("MQ3_REPLAY_SWAP_INTERVAL")
+  if replaySwapSetting!=void then cvar.set2(state.context.cvars,"r_swapInterval",replaySwapSetting,true) end if
+'''
     source = replace_boundary(source, video, override + video)
     before = "    inputCommands.execute(state.context.commandState)\n"
     after = "    window.present();renderMs=renderMs+window.milliseconds()-afterBatch;frames=frames+1\n"
     if source.count(before) != 1 or source.count(after) != 1:
         raise RuntimeError("Productive input/present boundaries changed; review replay insertion")
     text = source.replace("package mq3.client.qvm_preview_app", "package mq3.tests.controls_render_app")
+    if swap_override:
+        text = replace_boundary(text, "package mq3.tests.controls_render_app\n",
+                                "package mq3.tests.controls_render_app\nimport std.process as replayProcess\n")
     text = text.replace(before, REPLAY_INPUT + before).replace(after, after + REPLAY_PRESENT)
     if gc_frame_step:
         gc_frame = '''    window.present()
@@ -265,6 +342,8 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
         text = replace_boundary(text,
                                 "localServerWorker.submit(serverWorker,state,serverTime,simulationTime,steps,created!=void,not paused)",
                                 "localServerWorker.submit(serverWorker,state,serverTime,simulationTime,steps,created!=void,not paused,frames+1)")
+    if present_profile:
+        text = add_present_profile(text, loop, finish)
     target = out / "modules/mq3/tests/controls_render_app.ml"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8", newline="\n")
@@ -277,6 +356,33 @@ def archive_path(data_root: Path) -> Path:
         if path.is_file():
             return path.resolve()
     raise RuntimeError("Retail pak0.pk3 missing: " + str(data_root))
+
+
+def present_summary(log: str, spike_ms: float) -> tuple[dict, list[str]]:
+    frequency = re.search(r"^PRESENT_FREQUENCY ticks_per_second=(\d+)$", log, re.MULTILINE)
+    lines = [line for line in log.splitlines() if line.startswith("PRESENT_FRAME ")]
+    rows = [{key: int(value) for key, value in
+             (field.split("=", 1) for field in line.split()[1:])} for line in lines]
+    if not frequency or not rows:
+        return {}, lines
+    ordered = sorted(row["interval_us"] for row in rows)
+
+    def percentile(percent: int) -> float:
+        index = max(0, (len(ordered) * percent + 99) // 100 - 1)
+        return ordered[index] / 1000.0
+
+    threshold_us = int(spike_ms * 1000)
+    spikes = [row for row in rows if row["interval_us"] >= threshold_us]
+    rate = int(frequency.group(1))
+    summary = {
+        "count": len(rows), "qpc_hz": rate, "p50_ms": percentile(50),
+        "p95_ms": percentile(95), "p99_ms": percentile(99),
+        "max_ms": ordered[-1] / 1000.0, "spike_threshold_ms": spike_ms,
+        "spike_count": len(spikes),
+        "top_spikes": [dict(row, gc_pause_ms=round(row["gc_pause_ticks"] * 1000.0 / rate, 3))
+                       for row in sorted(spikes, key=lambda row: row["interval_us"], reverse=True)[:12]],
+    }
+    return summary, lines
 
 
 def main() -> None:
@@ -302,6 +408,12 @@ def main() -> None:
                         help="Use a fixed simulation step for reproducible movement/combat")
     parser.add_argument("--cpu-profile", action="store_true",
                         help="Sample main-thread cycles by phase and print slow-frame breakdowns")
+    parser.add_argument("--present-profile", action="store_true",
+                        help="Record QPC intervals between productive SwapBuffers calls and aligned phase counters")
+    parser.add_argument("--present-spike-ms", type=float, default=25.0,
+                        help="Threshold for reporting long presentation intervals (default: 25 ms)")
+    parser.add_argument("--swap-interval", type=int, choices=(0, 1),
+                        help="Override r_swapInterval through a test-only environment variable")
     parser.add_argument("--qvm-profile", action="store_true",
                         help="Measure each VM entry and trap during the playable loop")
     parser.add_argument("--profile-min-ms", type=int, default=50,
@@ -319,6 +431,8 @@ def main() -> None:
         parser.error("--label must contain only letters, digits, hyphens or underscores")
     if args.profile_min_ms < 1:
         parser.error("--profile-min-ms must be positive")
+    if args.present_spike_ms <= 0:
+        parser.error("--present-spike-ms must be positive")
     if args.profile_frame and (not args.qvm_profile or not 1 <= args.profile_frame <= args.frames):
         parser.error("--profile-frame requires --qvm-profile and a frame within the replay")
     if args.gc_frame_budget_us < -1 or args.gc_frame_budget_us > 1000000:
@@ -346,7 +460,8 @@ def main() -> None:
                                 source_root / "mq3/client/local_server_worker.ml")
     app = source_root / "mq3/client/qvm_preview_app.ml"
     generated = generate(out, app, args.cpu_profile, args.qvm_profile, args.profile_frame,
-                         args.profile_min_ms, args.gc_frame_step)
+                         args.profile_min_ms, args.gc_frame_step,
+                         args.present_profile, args.swap_interval is not None)
     worker_profile = source_root / "mq3/client/local_server_worker.ml"
     app_hash = sha(app)
     qvms = ROOT / "build/reference/qvms"
@@ -402,7 +517,10 @@ def main() -> None:
     archive = archive_path(args.data_root.resolve())
     env = os.environ.copy()
     env["MQ3_RENDERER"] = "hardware"
-    log_path = out / (args.mode + ".log")
+    if args.swap_interval is not None:
+        env["MQ3_REPLAY_SWAP_INTERVAL"] = str(args.swap_interval)
+    report_suffix = f"_vsync{args.swap_interval}" if args.present_profile and args.swap_interval is not None else ""
+    log_path = out / (args.mode + report_suffix + ".log")
     qvm_path = out / (args.mode + ".qvm-profile.log")
     if args.qvm_profile:
         qvm_path.unlink(missing_ok=True)
@@ -412,6 +530,7 @@ def main() -> None:
         result = subprocess.run([str(exe), str(archive), str(qvms), args.mode, str(args.frames), args.map, str(int(args.singleplayer)), str(args.fixed_step_ms), str(args.bots), str(args.width), str(args.height), str(args.gc_frame_budget_us)],
                                 cwd=native_dir, env=env, stdout=trace, stderr=subprocess.STDOUT, timeout=900)
     log = log_path.read_text(encoding="utf-8", errors="replace")
+    presentation, present_lines = present_summary(log, args.present_spike_ms) if args.present_profile else ({}, [])
     passed = (result.returncode == 0 and "REPLAY presented frame=16" in log and
               re.search(r"QVM preview: .*frames=" + str(args.frames) + r"(?: |$)", log, re.MULTILINE) is not None
               and "Error occured:" not in log)
@@ -425,6 +544,8 @@ def main() -> None:
     cpu_means = dict(item.split("=") for item in cpu_line[1].split()) if cpu_line else {}
     if args.cpu_profile:
         passed = passed and bool(cpu_means)
+    if args.present_profile:
+        passed = passed and presentation.get("count") == args.frames - 1
     if args.qvm_profile:
         qvm_trace = qvm_path.read_text(encoding="utf-8") if qvm_path.is_file() else ""
         passed = passed and "[qvm-entry] frame=-1 " in qvm_trace
@@ -439,6 +560,8 @@ def main() -> None:
         passed = passed and movement is not None and all(int(value) > 0 for value in movement.groups()[:2]) and (args.map == "q3dm4" or int(movement.group(3)) > 0)
     report = {"passed": passed, "mode": args.mode, "map": args.map, "singleplayer": args.singleplayer, "bots": args.bots, "width": args.width, "height": args.height, "frames": args.frames,
               "fixed_step_ms": args.fixed_step_ms, "cpu_profile": args.cpu_profile,
+              "present_profile": args.present_profile, "present_intervals": presentation,
+              "swap_interval": args.swap_interval,
               "gc_frame_step": args.gc_frame_step, "gc_frame_budget_us": args.gc_frame_budget_us,
               "qvm_profile": args.qvm_profile, "profile_frame": args.profile_frame, "profile_min_ms": args.profile_min_ms,
               "qvm_log_sha256": sha(qvm_path) if args.qvm_profile and qvm_path.is_file() else None,
@@ -455,8 +578,12 @@ def main() -> None:
               "returncode": result.returncode, "log_sha256": sha(log_path),
               "latency_limit_ms": args.max_work_ms, "measured_work_max_ms": work_max_ms,
               "latency_passed": latency_passed}
-    (out / (args.mode + ".json")).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(log)
+    (out / (args.mode + report_suffix + ".json")).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.present_profile:
+        print("\n".join(line for line in log.splitlines() if not line.startswith("PRESENT_FRAME ")))
+        print("PRESENT_SUMMARY " + json.dumps(presentation, sort_keys=True))
+    else:
+        print(log)
     if not passed:
         raise RuntimeError("Productive native replay failed; see " + str(log_path))
     print("PASS: " + args.mode + " productive native render replay frames=" + str(args.frames))

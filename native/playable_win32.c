@@ -465,9 +465,22 @@ static int currentMilliseconds(void) {
 }
 
 /* Sys_QueEvent's 256-entry overwrite-oldest ownership rule, specialized to
- * native input. The UI thread is the producer and MiniLang is the consumer. */
+ * native input. Merge adjacent mouse reports as original IN_MouseMove does
+ * per frame, preserving intervening key/character event order. This keeps a
+ * high-polling mouse from evicting older motion or key transitions. */
 static void queueInputEventLocked(int time, int type, int value, int value2) {
     unsigned int index;
+    if (type == PLAYABLE_INPUT_MOUSE && inputEventHead != inputEventTail) {
+        playableInputEvent *previous = &inputEvents[(inputEventHead - 1u) & (PLAYABLE_INPUT_EVENTS - 1u)];
+        if (previous->type == PLAYABLE_INPUT_MOUSE) {
+            int64_t x = (int64_t)previous->value + value;
+            int64_t y = (int64_t)previous->value2 + value2;
+            previous->time = time;
+            previous->value = (int)(x > INT_MAX ? INT_MAX : x < INT_MIN ? INT_MIN : x);
+            previous->value2 = (int)(y > INT_MAX ? INT_MAX : y < INT_MIN ? INT_MIN : y);
+            return;
+        }
+    }
     if (inputEventHead - inputEventTail >= PLAYABLE_INPUT_EVENTS) ++inputEventTail;
     index = inputEventHead & (PLAYABLE_INPUT_EVENTS - 1u);
     inputEvents[index].time = time;

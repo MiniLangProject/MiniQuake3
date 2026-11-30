@@ -62,7 +62,7 @@ static int absoluteY(int y, int desktop) {
 int main(void) {
     playableInputEvent event;
     HANDLE firstDevice = (HANDLE)(UINT_PTR)1, secondDevice = (HANDLE)(UINT_PTR)2;
-    int dx, dy;
+    int dx, dy, report;
     resetInputEvents();
     InterlockedExchange(&inputAppActive, 1);
     queueKeyboardEvent('w', 1, 10);
@@ -135,6 +135,11 @@ int main(void) {
     REQUIRE(playableWindowProc(0, WM_INPUT, RIM_INPUTSINK, 1) == 0 && fixtureDefaultCalls == 1,
         "background sink returns zero without foreground cleanup");
     REQUIRE(motion(116, 0, 0), "background sink has no motion");
+    resetInputEvents();
+    InterlockedExchange(&inputAppActive, 1);
+    InterlockedExchange(&inputMouseActive, 1);
+    for (report = 0; report < 400; ++report) raw(0, 1, -1, firstDevice, 2000 + report);
+    REQUIRE(motion(2399, 400, -400), "400 high-rate raw reports retain their full delta in one event");
     puts("playable raw input: PASS (normalized key state, focus key-ups, relative/absolute/virtual input, warp isolation, foreground cleanup)");
     return 0;
 }

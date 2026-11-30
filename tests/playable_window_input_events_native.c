@@ -72,6 +72,19 @@ int main(void) {
     for (index = 1; index < 256; ++index) if (!playable_window_next_input_event((unsigned char *)&event, sizeof(event))) return 9;
     if (event.time != 1257 || event.value != 257 || playable_window_next_input_event((unsigned char *)&event, sizeof(event))) return 10;
     resetInputEvents();
+    for (index = 0; index < 400; ++index) queueInputEvent(2000 + index, PLAYABLE_INPUT_MOUSE, 1, -1);
+    queueKeyTransition('Q', 1, 2400);
+    for (index = 0; index < 400; ++index) queueInputEvent(2401 + index, PLAYABLE_INPUT_MOUSE, 1, -1);
+    if (!playable_window_next_input_event((unsigned char *)&event, sizeof(event)) ||
+            event.type != PLAYABLE_INPUT_MOUSE || event.time != 2399 ||
+            event.value != 400 || event.value2 != -400) return 23;
+    if (!playable_window_next_input_event((unsigned char *)&event, sizeof(event)) ||
+            event.type != PLAYABLE_INPUT_KEY || event.time != 2400 || event.value != 'Q') return 24;
+    if (!playable_window_next_input_event((unsigned char *)&event, sizeof(event)) ||
+            event.type != PLAYABLE_INPUT_MOUSE || event.time != 2800 ||
+            event.value != 400 || event.value2 != -400) return 25;
+    if (playable_window_next_input_event((unsigned char *)&event, sizeof(event))) return 26;
+    resetInputEvents();
     puts("playable window input events: PASS");
     return 0;
 }

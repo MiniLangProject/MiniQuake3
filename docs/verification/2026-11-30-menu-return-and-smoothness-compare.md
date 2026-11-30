@@ -34,12 +34,20 @@ python scripts/test_levelselect_return_retail.py --data-root build --mode 10 --f
 | --- | --- | --- | --- |
 | CGame movement and interpolation | `cgame.qvm` from the original C source | The same original QVM is compiled and packaged by `scripts/build_qvms.py` | No separate MiniLang port of CGame movement to fix. |
 | Local frame order | `SV_Frame`, loopback packet pump, then `CL_Frame` (`code/qcommon/common.c`) | CGame prepares the image before a local server worker publishes its next snapshot (`qvm_preview_app.ml`) | Saves blocking time but adds local snapshot age. The measured 75 ms presentation buffer smooths bot interpolation at the cost of latency. |
-| Mouse input | Windows input combines deltas into one mouse event per frame (`code/win32/win_input.c`) | Each Raw Input report enters a 256-entry event ring (`native/playable_win32.c`); the match drains at most 256 events per frame | At 8 kHz, a frame longer than about 32 ms can overwrite earlier mouse reports. Actual user polling rate is unknown; this is a concrete test and fix candidate for turn discontinuity. |
+| Mouse input | Windows input combines deltas into one mouse event per frame (`code/win32/win_input.c`) | Raw Input reports entered a 256-entry event ring (`native/playable_win32.c`); the match drains at most 256 events per frame | At 8 kHz, a frame longer than about 32 ms could overwrite earlier reports. The native producer now combines adjacent mouse reports while keeping key/character event order. Actual user polling rate and subjective impact remain unknown. |
 | Frame work | Original native C pipeline | QVM host, scene preparation and native draw | The measured Q3DM4 3-bot run had 204/3200 frames at or above 25 ms work; mean FPS alone hides this. |
 
 Original snapshots also use a history ring, whereas the local host exposes its
 latest snapshot. That difference alone is not proof of a motion bug: original
 `SV_Frame` can run several game ticks before sending one client snapshot.
+
+The native input regression injects 400 consecutive Raw Input reports and
+checks that the consumer receives their full summed delta. A separate event
+queue test places a key transition between two groups of 400 mouse reports
+and verifies that the two sums retain their order around the key. Both pass
+under `scripts/playable_window_build_test.py`. The change removes a proven
+overflow path; no claim about the user's physical mouse or perceived
+smoothness follows from this synthetic test alone.
 
 ## Assessment of proposed pacing changes
 
