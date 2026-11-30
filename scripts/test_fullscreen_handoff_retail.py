@@ -25,6 +25,8 @@ def link_asset(source: Path, target: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--mode", type=int, default=4,
+                        help="Retail r_mode to exercise during fullscreen handoff")
     args = parser.parse_args()
     build = ROOT / "build"
     pak = args.data_root.resolve() / "baseq3/pak0.pk3"
@@ -42,7 +44,7 @@ def main() -> None:
             link_asset(dll, package / dll.name)
         for qvm in (build / "qvms").glob("*.qvm"):
             link_asset(qvm, qvms / qvm.name)
-        (base / "q3config.cfg").write_text('seta r_mode "4"\nseta r_fullscreen "1"\n', encoding="ascii")
+        (base / "q3config.cfg").write_text(f'seta r_mode "{args.mode}"\nseta r_fullscreen "1"\n', encoding="ascii")
         (base / "autoexec.cfg").write_text("spmap q3dm0\n", encoding="ascii")
         with (build / "fullscreen-handoff-retail.log").open("w", encoding="utf-8") as log:
             process = subprocess.Popen([package / "MiniQuake3.exe"], cwd=package,
@@ -71,7 +73,7 @@ def main() -> None:
                 if process.poll() is None:
                     process.terminate()
                 process.wait(timeout=10)
-    print("PASS: one fullscreen HWND from Retail loading screen into q3dm0")
+    print(f"PASS: one fullscreen HWND from Retail loading screen into q3dm0 (r_mode {args.mode})")
 
 
 if __name__ == "__main__":

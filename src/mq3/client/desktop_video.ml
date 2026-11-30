@@ -96,14 +96,15 @@ function open(registry)
   return apply(registry,false)
 end function
 
-/// Reuses the menu's live OpenGL window for a match when its configured mode
-/// and pixel format still match. Returns void when a full video restart is needed.
-/// @param activeWidth Width of the mode last applied by the menu.
-/// @param activeHeight Height of the mode last applied by the menu.
+/// Reuses the menu's live OpenGL window for a match when its active mode and
+/// pixel format still match. An unsupported exclusive resolution may have
+/// fallen back to desktop dimensions, so compare actual surface dimensions.
+/// Returns void when a full video restart is needed.
+/// @param activeWidth Actual surface width last applied by the menu.
+/// @param activeHeight Actual surface height last applied by the menu.
 function reuseForMatch(registry,activeWidth,activeHeight)
   if not window.glAvailable() then return void end if
   mode=requestedMode(registry,false)
-  if mode.width!=activeWidth or mode.height!=activeHeight then return void end if
   actual=window.glConfiguration()
   if actual[5]!=mode.fullscreen or actual[4] then return void end if
   colorBits=cvar.get(registry,"r_colorbits","0",cvar.ARCHIVE).integer
@@ -116,6 +117,11 @@ function reuseForMatch(registry,activeWidth,activeHeight)
   if colorBits!=0 and colorBits!=actual[1] then return void end if
   if depthBits!=0 and depthBits!=actual[2] then return void end if
   if stencilBits!=actual[3] then return void end if
+  frequency=cvar.get(registry,"r_displayRefresh","0",cvar.ARCHIVE).integer
+  if frequency<0 then frequency=0 end if;if frequency>65535 then frequency=0 end if
+  active=window.setMode(mode.width,mode.height,mode.fullscreen,frequency)
+  if active is error then return void end if
+  if active.width!=activeWidth or active.height!=activeHeight then return void end if
   interval=cvar.get(registry,"r_swapInterval","0",cvar.ARCHIVE).integer
   window.glSetSwapInterval(interval)
   picmip=cvar.get(registry,"r_picmip","1",cvar.ARCHIVE).integer
@@ -128,5 +134,5 @@ function reuseForMatch(registry,activeWidth,activeHeight)
   anisotropy=cvar.get(registry,"r_anisotropy","4",cvar.ARCHIVE).integer
   if anisotropy<1 then anisotropy=1 end if;if anisotropy>16 then anisotropy=16 end if
   window.setAnisotropy(anisotropy)
-  return ActiveMode(activeWidth,activeHeight,mode.fullscreen,picmip)
+  return ActiveMode(active.width,active.height,active.fullscreen,picmip)
 end function

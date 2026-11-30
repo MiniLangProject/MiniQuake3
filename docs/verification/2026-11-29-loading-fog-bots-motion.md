@@ -97,3 +97,25 @@ python scripts/test_ingame_controls_render.py --published-compiler --data-root b
 
 The Retail archive and QVMs must be present locally; they are not included in
 the repository.
+
+## Follow-up: unsupported fullscreen mode
+
+The original handoff check used `r_mode 4` (800×600). With the user's
+`r_mode 10` (2048×1536), the driver falls back to desktop geometry while
+keeping a fullscreen window. The menu stores that actual surface size, but
+`reuseForMatch` previously compared it to the requested 2048×1536 and
+restarted the window during map loading. The Retail HWND check reproduced
+this before the correction. The handoff now asks the native window for its
+active dimensions and compares those with the menu's actual dimensions, so
+a valid fullscreen fallback can reuse its existing window and GL context.
+The regression command is:
+
+```powershell
+python scripts/test_fullscreen_handoff_retail.py --data-root build --mode 10
+```
+
+After the rebuild, the same-HWND/fullscreen check passed for both `--mode 10`
+and `--mode 4`. `test_qvm_menu_startup.py` and the compiled
+`desktop_video_settings_probe.exe` also passed. These automated checks observe
+the native window throughout loading; manual observation of the menu click
+is still useful for visual acceptance.
