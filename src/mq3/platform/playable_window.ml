@@ -508,6 +508,10 @@ extern function writeScreenQuadNative(records as ptr,byteCount as i32,triangleIn
 /// @param nearDistance Near clipping distance in camera-space units.
 /// @returns The submitted triangle count or native hardware result; 0 for invalid input.
 extern function worldTriangleBatchNative(records as ptr,byteCount as i32,triangleCount as i32,positionX as double,positionY as double,positionZ as double,rightX as double,rightY as double,rightZ as double,upX as double,upY as double,upZ as double,forwardX as double,forwardY as double,forwardZ as double,halfWidth as double,halfHeight as double,focal as double,nearDistance as double) from "playable_window.dll" symbol "playable_window_draw_world_triangle_batch" returns i32
+/// Invalidates a previously uploaded GPU copy before overwriting the same retained batch bytes.
+extern function invalidateWorldTriangleBatchNative(records as ptr) from "playable_window.dll" symbol "playable_window_invalidate_world_triangle_batch" returns void
+/// Draws an explicitly cached world batch, falling back to ordinary submission if its GPU copy was evicted.
+extern function worldTriangleBatchCachedNative(records as ptr,byteCount as i32,triangleCount as i32,positionX as double,positionY as double,positionZ as double,rightX as double,rightY as double,rightZ as double,upX as double,upY as double,upZ as double,forwardX as double,forwardY as double,forwardZ as double,halfWidth as double,halfHeight as double,focal as double,nearDistance as double) from "playable_window.dll" symbol "playable_window_draw_world_triangle_batch_cached" returns i32
 /// Transforms world-space triangles and draws them within an explicit viewport.
 /// @param records Read-only packed triangle array with 128-byte records.
 /// @param byteCount Size of the associated native input buffer in bytes.
@@ -532,6 +536,14 @@ extern function worldTriangleBatchNative(records as ptr,byteCount as i32,triangl
 /// @param nearDistance Near clipping distance in camera-space units.
 /// @returns The native draw result, normally the submitted triangle count; 0 for invalid input.
 extern function worldTriangleBatchViewportNative(records as ptr,byteCount as i32,triangleCount as i32,viewportX as i32,viewportY as i32,viewportWidth as i32,viewportHeight as i32,positionX as double,positionY as double,positionZ as double,rightX as double,rightY as double,rightZ as double,upX as double,upY as double,upZ as double,forwardX as double,forwardY as double,forwardZ as double,focal as double,nearDistance as double) from "playable_window.dll" symbol "playable_window_draw_world_triangle_batch_viewport" returns i32
+/// Draws an explicitly cached world batch in one viewport; a missing GPU copy uses the normal renderer.
+extern function worldTriangleBatchViewportCachedNative(records as ptr,byteCount as i32,triangleCount as i32,viewportX as i32,viewportY as i32,viewportWidth as i32,viewportHeight as i32,positionX as double,positionY as double,positionZ as double,rightX as double,rightY as double,rightZ as double,upX as double,upY as double,upZ as double,forwardX as double,forwardY as double,forwardZ as double,focal as double,nearDistance as double) from "playable_window.dll" symbol "playable_window_draw_world_triangle_batch_viewport_cached" returns i32
+/// Reports whether the optional fixed-function GPU UV matrix path is active.
+extern function gpuUvMatrixAvailableNative() from "playable_window.dll" symbol "playable_window_gpu_uv_matrix_available" returns i32
+/// Pushes a two-dimensional texture matrix for the next world-material pass.
+extern function beginGpuUvMatrixNative(m00 as double,m01 as double,m10 as double,m11 as double,tx as double,ty as double) from "playable_window.dll" symbol "playable_window_begin_gpu_uv_matrix" returns i32
+/// Restores the texture matrix after the world-material pass.
+extern function endGpuUvMatrixNative() from "playable_window.dll" symbol "playable_window_end_gpu_uv_matrix" returns void
 
 // Matches PLAYABLE_TEXTURE_SLOTS in native/playable_win32.c.
 const NATIVE_TEXTURE_SLOTS=4096
@@ -620,6 +632,8 @@ struct TriangleBatch
   capacity
   /// Number of initialized triangle records in the native batch buffer.
   count
+  /// Marks an immutable retained BSP batch as eligible for the optional GPU buffer cache.
+  gpuCached
 end struct
 /// Data record for `mq3.platform.playable_window.Viewport`; groups `x`, `y`, `width`, `height`.
 struct Viewport
@@ -859,6 +873,12 @@ function midiDeviceCount() return midiDeviceCountNative() end function
 function milliseconds() return millisecondsNative() end function
 /// Computes `hardwareRendererNative()!=0` for `mq3.platform.playable_window.hardwareRenderer`.
 function hardwareRenderer() return hardwareRendererNative()!=0 end function
+/// Returns true when the optional GPU UV-matrix material path can be used.
+function gpuUvMatrixAvailable() return gpuUvMatrixAvailableNative()!=0 end function
+/// Begins an affine UV transform on texture unit zero; returns false if unavailable.
+function beginGpuUvMatrix(value) return beginGpuUvMatrixNative(value.m00,value.m01,value.m10,value.m11,value.tx,value.ty)!=0 end function
+/// Restores the texture state after a GPU UV-matrix draw.
+function endGpuUvMatrix() endGpuUvMatrixNative();return void end function
 /// Calls `mq3.platform.playable_window.hardwareTrianglesNative` with `()` and returns its result.
 function hardwareTriangles() return hardwareTrianglesNative() end function
 /// Calls `mq3.platform.playable_window.hardwareDrawCallsNative` with `()` and returns its result.
@@ -1029,11 +1049,16 @@ end function
 /// @param capacity Initial value for `mq3.platform.playable_window.TriangleBatch.capacity`.
 function createTriangleBatch(capacity)
   if capacity<1 or capacity>TRIANGLE_BATCH_MAX_COUNT then return error(7486,"invalid triangle batch capacity") end if
-  return TriangleBatch(bytes(capacity*TRIANGLE_BATCH_RECORD_BYTES,0),capacity,0)
+  return TriangleBatch(bytes(capacity*TRIANGLE_BATCH_RECORD_BYTES,0),capacity,0,false)
 end function
 /// Updates `batch.count` in `mq3.platform.playable_window.resetTriangleBatch`; returns `batch`.
 /// @param batch Mutable record or buffer; this call updates `batch.count`.
-function resetTriangleBatch(batch) batch.count=0;return batch end function
+function resetTriangleBatch(batch) batch.count=0;batch.gpuCached=false;return batch end function
+/// Marks a retained world batch dirty before its storage is overwritten by a new visibility selection.
+function invalidateWorldTriangleBatch(batch)
+  invalidateWorldTriangleBatchNative(nativeBytesPtr(batch.data));batch.gpuCached=false
+  return void
+end function
 /// Updates `batch.count` in `mq3.platform.playable_window.appendScreenQuad`; returns `batch`.
 /// @param batch Mutable record or buffer; this call updates `batch.count`.
 /// @param textureSlot Value forwarded as `textureSlot` to `mq3.platform.playable_window.writeScreenQuadNative`.
@@ -1311,7 +1336,9 @@ function submitWorldTriangleBatch(batch,projection)
   if batch.count==0 then return 0 end if
   if projection==void or projection.position==void or projection.right==void or projection.up==void or projection.forward==void then return error(7488,"invalid world triangle projection") end if
   verticalScale=projection.verticalFocal/projection.focal
-  rendered=worldTriangleBatchNative(nativeBytesPtr(batch.data),batch.count*TRIANGLE_BATCH_RECORD_BYTES,batch.count,projection.position[0],projection.position[1],projection.position[2],projection.right[0],projection.right[1],projection.right[2],projection.up[0]*verticalScale,projection.up[1]*verticalScale,projection.up[2]*verticalScale,projection.forward[0],projection.forward[1],projection.forward[2],projection.halfWidth,projection.halfHeight,projection.focal,projection.nearDistance)
+  rendered=0
+  if batch.gpuCached then rendered=worldTriangleBatchCachedNative(nativeBytesPtr(batch.data),batch.count*TRIANGLE_BATCH_RECORD_BYTES,batch.count,projection.position[0],projection.position[1],projection.position[2],projection.right[0],projection.right[1],projection.right[2],projection.up[0]*verticalScale,projection.up[1]*verticalScale,projection.up[2]*verticalScale,projection.forward[0],projection.forward[1],projection.forward[2],projection.halfWidth,projection.halfHeight,projection.focal,projection.nearDistance)
+  else rendered=worldTriangleBatchNative(nativeBytesPtr(batch.data),batch.count*TRIANGLE_BATCH_RECORD_BYTES,batch.count,projection.position[0],projection.position[1],projection.position[2],projection.right[0],projection.right[1],projection.right[2],projection.up[0]*verticalScale,projection.up[1]*verticalScale,projection.up[2]*verticalScale,projection.forward[0],projection.forward[1],projection.forward[2],projection.halfWidth,projection.halfHeight,projection.focal,projection.nearDistance) end if
   if rendered!=batch.count then return error(7488,"native world triangle batch was rejected") end if
   return rendered
 end function
@@ -1344,7 +1371,9 @@ function submitWorldTriangleBatchViewport(batch,projection,area)
   // Native world draws use one focal value. Scale the submitted view-space
   // Y row so hardware and software project with the refdef's vertical focal.
   verticalScale=projection.verticalFocal/projection.focal
-  rendered=worldTriangleBatchViewportNative(nativeBytesPtr(batch.data),batch.count*TRIANGLE_BATCH_RECORD_BYTES,batch.count,area.x,area.y,area.width,area.height,projection.position[0],projection.position[1],projection.position[2],projection.right[0],projection.right[1],projection.right[2],projection.up[0]*verticalScale,projection.up[1]*verticalScale,projection.up[2]*verticalScale,projection.forward[0],projection.forward[1],projection.forward[2],projection.focal,projection.nearDistance)
+  rendered=0
+  if batch.gpuCached then rendered=worldTriangleBatchViewportCachedNative(nativeBytesPtr(batch.data),batch.count*TRIANGLE_BATCH_RECORD_BYTES,batch.count,area.x,area.y,area.width,area.height,projection.position[0],projection.position[1],projection.position[2],projection.right[0],projection.right[1],projection.right[2],projection.up[0]*verticalScale,projection.up[1]*verticalScale,projection.up[2]*verticalScale,projection.forward[0],projection.forward[1],projection.forward[2],projection.focal,projection.nearDistance)
+  else rendered=worldTriangleBatchViewportNative(nativeBytesPtr(batch.data),batch.count*TRIANGLE_BATCH_RECORD_BYTES,batch.count,area.x,area.y,area.width,area.height,projection.position[0],projection.position[1],projection.position[2],projection.right[0],projection.right[1],projection.right[2],projection.up[0]*verticalScale,projection.up[1]*verticalScale,projection.up[2]*verticalScale,projection.forward[0],projection.forward[1],projection.forward[2],projection.focal,projection.nearDistance) end if
   if rendered!=batch.count then return error(7488,"native viewport world triangle batch was rejected") end if
   return rendered
 end function

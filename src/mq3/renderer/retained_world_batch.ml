@@ -132,7 +132,7 @@ function stageView(full,commands)
   end if
   specularNormals=void;if full.specularNormals!=void then specularNormals=bytes(count*36,0) end if
   bulgeSource=void;if full.bulgeSource!=void then bulgeSource=bytes(count*96,0) end if
-  return batches.StagePass(commands,array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),[],full.fogAdjustment,full.stage,full.textureIndex,full.deforms,full.normalNoise,vertexCache,0,full.primary,full.depthEqual,full.sort,full.polygonOffset,full.timeOffset,full.clampTime,false,specularNormals,bulgeSource,full.bulgeTable)
+  return batches.StagePass(commands,array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),array(count,void),[],full.fogAdjustment,full.stage,full.textureIndex,full.deforms,full.normalNoise,vertexCache,0,full.primary,full.depthEqual,full.sort,full.polygonOffset,full.timeOffset,full.clampTime,false,specularNormals,bulgeSource,full.bulgeTable,-1)
 end function
 /// Builds `mq3.renderer.retained_world_batch.Stream` after updating `firsts[face]`, `counts[face]`.
 /// @param state Record providing `state.world`, `state.fogCatalog`, `state.skyFlags`.
@@ -224,6 +224,7 @@ function create(world,catalog,skyFlags,fogCatalog,lightCatalog,receiveFlags) ret
 /// @param packed Read-only selected face indices, packed as 32-bit integers in draw order.
 /// @param count Value forwarded as `selectedCount` to `mq3.renderer.retained_world_batch.gatherNative`.
 function gather(stream,packed,count)
+  window.invalidateWorldTriangleBatch(stream.draw)
   written=gatherNative(nativeBytesPtr(stream.source),len(stream.source),stream.count,nativeBytesPtr(stream.draw.data),len(stream.draw.data),nativeBytesPtr(stream.runs),len(stream.runs),nativeBytesPtr(packed),len(packed),count)
   if written<0 then return fail("native record gather rejected input code="+str(written)) end if
   if stream.fullPass!=void and stream.fullPass.specularNormals!=void then
@@ -256,7 +257,7 @@ function stageSources(stream,faces,fogCatalog)
   if outputIndex!=stream.draw.count then return fail("active stage metadata differs from gathered records") end if
   // cacheSerial is intentionally monotonic across selections. Resetting it
   // would allow a prior selection's shared vertex-cache epoch to match.
-  active.initialized=stream.primed;return active
+  active.initialized=stream.primed;active.gpuUv=-1;return active
 end function
 /// Builds `target.sourcePositions[outputIndex]`, `target.fogIndexes[outputIndex]` in `mq3.renderer.retained_world_batch.refreshFog`; returns `true`.
 /// @param state Record providing `state.fogStream`, `state.full`, `state.active`.
@@ -331,6 +332,9 @@ function select(state,chosen)
     state.faces=faces;state.last=result;return result
   end if
   packed=nativeWorld.packIndexes(faces);value=gather(state.base,packed,len(faces));if value is error then return value end if
+  // Only the base pass stays immutable between visibility selections. Its
+  // first draw may upload a GPU copy; a later gather clears this marker.
+  state.base.draw.gpuCached=true
   activeCount=0
   for each stream in state.streams value=gather(stream,packed,len(faces));if value is error then return value end if;if value>0 then activeCount=activeCount+1 end if end for
   activePasses=array(activeCount,void);index=0;emitted=state.base.draw.count

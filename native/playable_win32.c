@@ -2080,6 +2080,7 @@ static int uploadTexture(int slot, const unsigned char *rgba,
         texture->mipPixels[i] = 0;texture->mipWidths[i] = 0;texture->mipHeights[i] = 0;
     }
     texture->pixels = copy;
+    ++hardwareStaticTextureVersion;
     texture->width = width;
     texture->height = height;
     texture->widthMask = (width & (width - 1)) == 0 ? width - 1 : -1;
@@ -2138,6 +2139,7 @@ PLAYABLE_API void playable_window_release_texture(int slot) {
     playableTexture *texture;
     if (slot < 0 || slot >= PLAYABLE_TEXTURE_SLOTS) return;
     hardwareReleaseTexture(slot);
+    ++hardwareStaticTextureVersion;
     texture = &textures[slot];
     if (texture->pixels) {
         int level;
@@ -3267,6 +3269,29 @@ static void drawWorldBatchBand(playableWorldBatchWork *work) {
     rasterClipMaximumY = previousMaximumY;
 }
 
+PLAYABLE_API void playable_window_invalidate_world_triangle_batch(const unsigned char *records) {
+    if(records && hardwareRenderer) hardwareStaticBatchInvalidate(records);
+}
+
+/* Only retained BSP selections call this entry point. Their command bytes are
+ * immutable until the next visibility selection; the native path uploads a
+ * missing GPU copy on first draw and falls back if VBOs are unavailable. */
+PLAYABLE_API int playable_window_draw_world_triangle_batch_cached(const unsigned char *records,
+        int byteCount,int triangleCount,
+        double positionX,double positionY,double positionZ,
+        double rightX,double rightY,double rightZ,
+        double upX,double upY,double upZ,
+        double forwardX,double forwardY,double forwardZ,
+        double halfWidth,double halfHeight,double focal,double nearDistance) {
+    int result;
+    hardwareStaticBatchHint=1;
+    result=playable_window_draw_world_triangle_batch(records,byteCount,triangleCount,
+        positionX,positionY,positionZ,rightX,rightY,rightZ,upX,upY,upZ,
+        forwardX,forwardY,forwardZ,halfWidth,halfHeight,focal,nearDistance);
+    hardwareStaticBatchHint=0;
+    return result;
+}
+
 static void CALLBACK drawWorldBatchBandCallback(PTP_CALLBACK_INSTANCE instance,
         void *context, PTP_WORK callbackWork) {
     (void)instance;
@@ -3583,6 +3608,34 @@ PLAYABLE_API int playable_window_draw_world_triangle_batch_viewport(const unsign
     rasterClipMaximumY = previousMaximumY;
     return result;
 }
+
+PLAYABLE_API int playable_window_draw_world_triangle_batch_viewport_cached(const unsigned char *records,
+        int byteCount,int triangleCount,
+        int viewportX,int viewportY,int viewportWidth,int viewportHeight,
+        double positionX,double positionY,double positionZ,
+        double rightX,double rightY,double rightZ,
+        double upX,double upY,double upZ,
+        double forwardX,double forwardY,double forwardZ,
+        double focal,double nearDistance) {
+    int result;
+    hardwareStaticBatchHint=1;
+    result=playable_window_draw_world_triangle_batch_viewport(records,byteCount,triangleCount,
+        viewportX,viewportY,viewportWidth,viewportHeight,
+        positionX,positionY,positionZ,rightX,rightY,rightZ,upX,upY,upZ,
+        forwardX,forwardY,forwardZ,focal,nearDistance);
+    hardwareStaticBatchHint=0;
+    return result;
+}
+
+PLAYABLE_API int playable_window_gpu_uv_matrix_available(void) {
+    return hardwareRenderer && hardwareUvMatrixRequested;
+}
+PLAYABLE_API int playable_window_begin_gpu_uv_matrix(double m00,double m01,double m10,
+        double m11,double tx,double ty) {
+    if(!_finite(m00)||!_finite(m01)||!_finite(m10)||!_finite(m11)||!_finite(tx)||!_finite(ty)) return 0;
+    return hardwareUvMatrixBegin(m00,m01,m10,m11,tx,ty);
+}
+PLAYABLE_API void playable_window_end_gpu_uv_matrix(void) { hardwareUvMatrixEnd(); }
 
 typedef HRESULT (WINAPI *playableCoInitializeExFn)(LPVOID, DWORD);
 typedef HRESULT (WINAPI *playableCoCreateInstanceFn)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);

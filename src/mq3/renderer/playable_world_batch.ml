@@ -121,6 +121,8 @@ struct StagePass
   bulgeSource
   /// Shader-exact float32 sine samples for native bulge updates.
   bulgeTable
+  /// -1 until checked, 1 for affine UV animation on the GPU, otherwise 0.
+  gpuUv
 end struct
 /// Data record for `mq3.renderer.playable_world_batch.MaterialBatch`; groups `base`, `passes`, `sourceTriangles`, `drawableTriangles`, `emittedTriangles`, `skippedSky`, and 17 further fields.
 struct MaterialBatch
@@ -457,7 +459,7 @@ function buildStagePassTriangles(triangles,material,stage,primary,depthEqual,ind
   if stage.tcGen=="texture" and stage.rgbGen=="identity" and stage.alphaGen=="lightingspecular" and len(stage.uvMods)==0 and len(stage.slots)==1 and staticSpecularNormals and normalNoise==void and not stage.bspLightmap then specularNormals=packedSpecularNormals(sourceNormals) end if
   bulgeSource=void;bulgeTable=void
   if nativeBulgeEligible(material,stage,sourceShaderTimes) then bulgeSource=packBulgeSourceInto(sourcePositions,sourceNormals,sourceDeformUvs,bytes(count*96,0));bulgeTable=packedBulgeTable(material.deforms[0]) end if
-  return StagePass(commands,sourceUvs,sourceDeformUvs,sourcePositions,sourceIndexes,sourceNormals,sourceColors,sourceEntityColors,sourceEntityTexCoords,sourceShaderTimes,[],materials.fogAdjustment(firstStage,stage),stage,material.textureIndex,material.deforms,normalNoise,vertexCache,0,primary,depthEqual,material.sort,material.polygonOffset,material.timeOffset,material.clampTime,false,specularNormals,bulgeSource,bulgeTable)
+  return StagePass(commands,sourceUvs,sourceDeformUvs,sourcePositions,sourceIndexes,sourceNormals,sourceColors,sourceEntityColors,sourceEntityTexCoords,sourceShaderTimes,[],materials.fogAdjustment(firstStage,stage),stage,material.textureIndex,material.deforms,normalNoise,vertexCache,0,primary,depthEqual,material.sort,material.polygonOffset,material.timeOffset,material.clampTime,false,specularNormals,bulgeSource,bulgeTable,-1)
 end function
 /// Computes `buildStagePass` from `buildStagePassTriangles(triangles,material,stage,primary,depthEqual,vertexIndexScratch())` using `mq3.renderer.playable_world_batch.isSky`, `mq3.renderer.playable_world_batch.buildStagePassTriangles`, `mq3.renderer.playable_world_batch.vertexIndexScratch`.
 /// @param renderData Record providing `renderData.triangles`.
@@ -551,7 +553,7 @@ function buildMaterials(renderData,catalog,skyTextureFlags) return buildMaterial
 /// @param pass Mutable record or buffer; this call updates `pass.commands`, `pass.initialized`, `pass.sourceUvs[outputIndex][0]`, `pass.sourceUvs[outputIndex][1]`, `pass.sourceUvs[outputIndex][2]`.
 /// @param renderData Record providing `renderData.triangles`.
 function refreshStagePass(pass,renderData)
-  expected=len(pass.sourcePositions);pass.commands=window.resetTriangleBatch(pass.commands);pass.initialized=false;outputIndex=0;indexTopologyChanged=false
+  expected=len(pass.sourcePositions);pass.commands=window.resetTriangleBatch(pass.commands);pass.initialized=false;pass.gpuUv=-1;outputIndex=0;indexTopologyChanged=false
   for each triangle in renderData.triangles
     if triangle.textureIndex!=pass.textureIndex then continue end if
     if outputIndex>=expected then return false end if
@@ -845,15 +847,26 @@ function specularAlpha(position,normal,viewOrigin)
   viewer=[numeric.fsub(viewOrigin[0],position[0]),numeric.fsub(viewOrigin[1],position[1]),numeric.fsub(viewOrigin[2],position[2])];viewScale=qmath.Q_rsqrt(qmath.DotProduct(viewer,viewer));value=numeric.fmul(qmath.DotProduct(reflected,viewer),viewScale)
   if value<0.0 then return 0 end if;value=numeric.fmul(value,value);value=numeric.fmul(value,value);result=numeric.trunc32(numeric.fmul(value,255.0));if result>255 then result=255 end if;return result
 end function
-/// Updates `pass.initialized`, `pass.cacheSerial` in `mq3.renderer.playable_world_batch.updatePassAxesFog`; returns `slot`.
-/// @param pass Mutable record or buffer; this call updates `pass.initialized`, `pass.cacheSerial`.
-/// @param viewOrigin Argument 3 supplied to `mq3.platform.playable_window.updateSpecularPass`.
-/// @param leftDir Value forwarded as `leftDir` to `mq3.renderer.playable_world_batch.autospriteQuad`.
-/// @param upDir Value forwarded as `upDir` to `mq3.renderer.playable_world_batch.autospriteQuad`.
-/// @param nowMilliseconds Argument 2 supplied to `mq3.renderer.playable_materials.slotAt`.
-/// @param fogCatalog Record providing `fogCatalog.fogs`.
+/// Limits GPU texture-matrix animation to affine, single-texture passes with static colors and vertices.
+function gpuUvCandidate(pass)
+  if not window.gpuUvMatrixAvailable() or len(pass.stage.uvMods)==0 or len(pass.stage.slots)!=1 or len(pass.deforms)>0 then return false end if
+  stage=pass.stage
+  if stage.tcGen!="texture" or stage.rgbGen!="identity" or stage.alphaGen!="identity" or pass.fogAdjustment!="none" or pass.timeOffset!=0.0 or pass.clampTime!=0.0 then return false end if
+  for each mod in stage.uvMods if mod.kind!="scroll" and mod.kind!="rotate" and mod.kind!="scale" and mod.kind!="transform" then return false end if end for
+  for each times in pass.sourceShaderTimes for each value in times if value!=0.0 then return false end if end for end for
+  return true
+end function
+/// Refreshes an animated material pass and returns its active texture slot.
+/// @param pass Mutable material pass whose command bytes may be updated.
+/// @param viewOrigin Camera position for view-dependent effects.
+/// @param leftDir Camera left vector for autosprites.
+/// @param upDir Camera up vector for autosprites.
+/// @param nowMilliseconds Current shader time in milliseconds.
+/// @param fogCatalog Optional fog definitions.
 function updatePassAxesFog(pass,viewOrigin,leftDir,upDir,nowMilliseconds,fogCatalog)
-  slot=materials.slotAt(pass.stage,nowMilliseconds);if pass.initialized and not passChanges(pass,fogCatalog) then return slot end if
+  slot=materials.slotAt(pass.stage,nowMilliseconds)
+  if pass.gpuUv<0 then pass.gpuUv=0;if gpuUvCandidate(pass) then pass.gpuUv=1 end if end if
+  if pass.initialized and (pass.gpuUv==1 or not passChanges(pass,fogCatalog)) then return slot end if
   if pass.bulgeSource!=void and (fogCatalog==void or not passHasFog(pass)) then
     deform=pass.deforms[0];clock=materials.shaderMilliseconds(nowMilliseconds,0.0,pass.timeOffset,pass.clampTime)
     updated=window.updateBulgePass(pass.commands,pass.bulgeSource,pass.bulgeTable,deform.bulgeWidth,deform.bulgeSpeed,clock,viewOrigin,pass.stage.alphaGen=="lightingspecular")
@@ -870,7 +883,7 @@ function updatePassAxesFog(pass,viewOrigin,leftDir,upDir,nowMilliseconds,fogCata
   nativeSpecular=pass.specularNormals!=void and (fogCatalog==void or not passHasFog(pass))
   nativeWhite=[255,255,255,255]
   hasDeforms=len(pass.deforms)>0
-  hasUvMods=len(stage.uvMods)>0
+  hasUvMods=len(stage.uvMods)>0 and pass.gpuUv!=1
   environment=stage.tcGen=="environment"
   vectorCoords=stage.tcGen=="vector"
   specular=stage.alphaGen=="lightingspecular"
@@ -988,7 +1001,14 @@ function drawMaterialsLitTarget(batch,projection,nowMilliseconds,lights,area)
     if leftDir==void then leftDir=[0.0-projection.right[0],0.0-projection.right[1],0.0-projection.right[2]] end if
     updated=updatePassAxesFog(pass,projection.position,leftDir,projection.up,nowMilliseconds,batch.fogCatalog);if updated is error then return updated end if
     multitexture.setState(pass.stage.blend,pass.depthEqual,pass.stage.depthWrite);multitexture.setAlphaTest(pass.stage.alphaTest);multitexture.setTextureClamp(pass.stage.clampTexture);multitexture.setPolygonOffset(pass.polygonOffset)
-    if area==void then value=window.submitWorldTriangleBatch(pass.commands,projection) else value=window.submitWorldTriangleBatchViewport(pass.commands,projection,area) end if;if value is error then return value end if;drawn=drawn+value
+    gpuUvStarted=false
+    if pass.gpuUv==1 then
+      gpuUvStarted=window.beginGpuUvMatrix(affineFor(pass.stage,nowMilliseconds))
+      if not gpuUvStarted then pass.gpuUv=0;pass.initialized=false;updated=updatePassAxesFog(pass,projection.position,leftDir,projection.up,nowMilliseconds,batch.fogCatalog);if updated is error then return updated end if end if
+    end if
+    if area==void then value=window.submitWorldTriangleBatch(pass.commands,projection) else value=window.submitWorldTriangleBatchViewport(pass.commands,projection,area) end if
+    if gpuUvStarted then window.endGpuUvMatrix() end if
+    if value is error then return value end if;drawn=drawn+value
     end if
   end for
   if not lightsDrawn and batch.dlightBatch!=void and lights!=void and len(lights)>0 then if area==void then value=dynamicLights.draw(batch.dlightBatch,batch.dlightCatalog,lights,projection) else value=dynamicLights.drawViewport(batch.dlightBatch,batch.dlightCatalog,lights,projection,area) end if;if value is error then return value end if;drawn=drawn+value end if

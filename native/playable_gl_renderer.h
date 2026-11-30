@@ -15,6 +15,7 @@
 #define MQ_GL_RGBA8 0x8058
 #define MQ_GL_ARRAY_BUFFER_BINDING 0x8894
 #define MQ_GL_ARRAY_BUFFER 0x8892
+#define MQ_GL_STATIC_DRAW 0x88E4
 #define MQ_GL_SECONDARY_COLOR_ARRAY 0x845E
 #define MQ_GL_FOG_COORD_ARRAY 0x8457
 #define MQ_GL_TIMESTAMP 0x8E28
@@ -28,6 +29,8 @@ MQ_GL_PROC(void,glEnd,(void));
 MQ_GL_PROC(void,glVertex4d,(GLdouble,GLdouble,GLdouble,GLdouble));
 MQ_GL_PROC(void,glVertex3fv,(const GLfloat *));
 MQ_GL_PROC(void,glLoadMatrixd,(const GLdouble *));
+MQ_GL_PROC(void,glPushMatrix,(void));
+MQ_GL_PROC(void,glPopMatrix,(void));
 MQ_GL_PROC(void,glColor4d,(GLdouble,GLdouble,GLdouble,GLdouble));
 MQ_GL_PROC(void,glMultiTexCoord2f,(GLenum,GLfloat,GLfloat));
 MQ_GL_PROC(void,glActiveTexture,(GLenum));
@@ -43,6 +46,9 @@ MQ_GL_PROC(void,glPopClientAttrib,(void));
 MQ_GL_PROC(void,glPushAttrib,(GLbitfield));
 MQ_GL_PROC(void,glPopAttrib,(void));
 MQ_GL_PROC(void,glBindBuffer,(GLenum,GLuint));
+MQ_GL_PROC(void,glGenBuffers,(GLsizei,GLuint *));
+MQ_GL_PROC(void,glDeleteBuffers,(GLsizei,const GLuint *));
+MQ_GL_PROC(void,glBufferData,(GLenum,ptrdiff_t,const GLvoid *,GLenum));
 MQ_GL_PROC(void,glSecondaryColorPointer,(GLint,GLenum,GLsizei,const GLvoid *));
 MQ_GL_PROC(void,glFogCoordPointer,(GLenum,GLsizei,const GLvoid *));
 MQ_GL_PROC(void,glEnable,(GLenum));
@@ -102,6 +108,24 @@ static GLint hardwareMaxAnisotropy = 1;
 static GLint hardwareTextureAnisotropy = 1;
 static int hardwareAllowExtensions = 1;
 static int hardwareTextureBits;
+/* Only explicitly marked, unchanged BSP batches can use these GPU copies.
+ * Visibility changes replace the relevant slot; a missing slot falls back to
+ * the normal CPU-array path without changing draw order or raster state. */
+#define HARDWARE_STATIC_BATCH_SLOTS 4
+typedef struct hardwareStaticBatch_s {
+    const unsigned char *source;
+    int count;
+    GLuint buffer;
+    hardwarePackedState *states;
+    unsigned int age;
+    unsigned int textureVersion;
+} hardwareStaticBatch;
+static hardwareStaticBatch hardwareStaticBatches[HARDWARE_STATIC_BATCH_SLOTS];
+static unsigned int hardwareStaticBatchAge,hardwareStaticTextureVersion;
+static unsigned int hardwareStaticUploads,hardwareStaticDraws,hardwareUvMatrixDraws;
+static int hardwareStaticBatchRequested,hardwareStaticBatchHint;
+static int hardwareUvMatrixRequested,hardwareUvMatrixActive;
+static GLint hardwareUvPreviousActive,hardwareUvPreviousMode;
 
 /* Opt-in CPU timing. The normal path performs no profile clock queries or
  * file I/O. Records are bounded, retained in native memory and written once
@@ -220,6 +244,9 @@ static void hardwareProfileDump(void) {
     fprintf(file,"SCOPE CPU span/draw/swap; optional GPU timestamp interval from beginFrame to pre-swap present, excluding SwapBuffers; GPU and CPU intervals can overlap\n");
     if(hardwareProfile.gpuRequested) fprintf(file,"GPU timerQuery=%s resolved=%u\n",
         hardwareProfile.gpuEnabled ? "enabled" : "unsupported",hardwareProfile.gpuResolved);
+    if(hardwareStaticBatchRequested || hardwareUvMatrixRequested)
+        fprintf(file,"GPU_ACCEL staticUploads=%u staticDraws=%u uvMatrixDraws=%u\n",
+            hardwareStaticUploads,hardwareStaticDraws,hardwareUvMatrixDraws);
     for(index=0;index<recorded;++index) {
         const hardwareProfileFrame *frame=&hardwareProfile.frames[index];
         fprintf(file,"FRAME index=%u spanMs=%.9f nativeDrawMs=%.9f swapMs=%.9f outsideDrawSwapMs=%.9f drawCalls=%u triangles=%u\n",
@@ -254,6 +281,95 @@ static int hardwareEnsurePacking(int triangles) {
     hardwarePackedVertices = replacement;
     hardwarePackedStates = (hardwarePackedState *)(hardwarePackedVertices + (SIZE_T)capacity * 3u);
     hardwarePackedCapacity = capacity;
+    return 1;
+}
+static void hardwarePackRecords(const unsigned char *records,int count,int world,
+        hardwarePackedVertex *vertices,hardwarePackedState *states) {
+    int index,vertex;
+    for(index=0;index<count;++index) {
+        playableTriangleBatchRecord command;
+        hardwarePackedState *state=states+index;
+        int textured;
+        memcpy(&command,records+(SIZE_T)index*sizeof(command),sizeof(command));
+        state->base=command.baseTextureSlot;state->lightmap=command.lightmapTextureSlot;
+        state->overlay=!world && command.vertex[0][2]<0.01f &&
+            command.vertex[1][2]<0.01f && command.vertex[2][2]<0.01f;
+        textured=(state->base>=0 && state->base<PLAYABLE_TEXTURE_SLOTS && textures[state->base].pixels) ||
+            (state->lightmap>=0 && state->lightmap<PLAYABLE_TEXTURE_SLOTS && textures[state->lightmap].pixels);
+        for(vertex=0;vertex<3;++vertex) {
+            const float *p=command.vertex[vertex];
+            hardwarePackedVertex *packed=vertices+index*3+vertex;
+            double light=p[7],depth=p[2];
+            if(world) {
+                packed->position[0]=p[0];packed->position[1]=p[1];packed->position[2]=p[2];packed->position[3]=1.0;
+            } else {
+                packed->position[0]=(p[0]*2.0/surfaceWidth-1.0)*depth;
+                packed->position[1]=(1.0-p[1]*2.0/surfaceHeight)*depth;
+                packed->position[2]=state->overlay ? 0.0 : depth-2.0*hardwareNear;packed->position[3]=depth;
+            }
+            packed->color[0]=command.vertexColor[vertex][0]/255.0*light*(textured ? 1.0 : command.fallbackRed/255.0);
+            packed->color[1]=command.vertexColor[vertex][1]/255.0*light*(textured ? 1.0 : command.fallbackGreen/255.0);
+            packed->color[2]=command.vertexColor[vertex][2]/255.0*light*(textured ? 1.0 : command.fallbackBlue/255.0);
+            packed->color[3]=command.vertexColor[vertex][3]/255.0;
+            packed->baseUV[0]=p[3];packed->baseUV[1]=p[4];packed->lightmapUV[0]=p[5];packed->lightmapUV[1]=p[6];
+        }
+    }
+}
+static void hardwareStaticBatchRelease(hardwareStaticBatch *batch) {
+    if(batch->buffer && mq_glDeleteBuffers) mq_glDeleteBuffers(1,&batch->buffer);
+    if(batch->states) HeapFree(GetProcessHeap(),0,batch->states);
+    ZeroMemory(batch,sizeof(*batch));
+}
+static void hardwareStaticBatchInvalidate(const unsigned char *records) {
+    int index;
+    for(index=0;index<HARDWARE_STATIC_BATCH_SLOTS;++index)
+        if(hardwareStaticBatches[index].source==records && hardwareStaticBatches[index].buffer)
+            hardwareStaticBatchRelease(hardwareStaticBatches+index);
+}
+static hardwareStaticBatch *hardwareStaticBatchFind(const unsigned char *records,int count) {
+    int index;
+    for(index=0;index<HARDWARE_STATIC_BATCH_SLOTS;++index)
+        if(hardwareStaticBatches[index].source==records && hardwareStaticBatches[index].count==count &&
+                hardwareStaticBatches[index].buffer &&
+                hardwareStaticBatches[index].textureVersion==hardwareStaticTextureVersion) return hardwareStaticBatches+index;
+    return 0;
+}
+static int hardwareStaticBatchUpload(const unsigned char *records,int count) {
+    hardwarePackedVertex *vertices;
+    hardwarePackedState *states;
+    hardwareStaticBatch *slot=0;
+    GLint previous=0;
+    int index;
+    if(!hardwareRenderer || !hardwareStaticBatchRequested || !mq_glGenBuffers ||
+            !mq_glBufferData || !mq_glDeleteBuffers || !mq_glBindBuffer || !records ||
+            count<1 || count>PLAYABLE_TRIANGLE_BATCH_MAX_COUNT) return 0;
+    vertices=(hardwarePackedVertex *)HeapAlloc(GetProcessHeap(),0,(SIZE_T)count*3*sizeof(*vertices));
+    states=(hardwarePackedState *)HeapAlloc(GetProcessHeap(),0,(SIZE_T)count*sizeof(*states));
+    if(!vertices || !states) { if(vertices) HeapFree(GetProcessHeap(),0,vertices);if(states) HeapFree(GetProcessHeap(),0,states);return 0; }
+    hardwarePackRecords(records,count,1,vertices,states);
+    for(index=0;index<HARDWARE_STATIC_BATCH_SLOTS;++index)
+        if(hardwareStaticBatches[index].source==records && hardwareStaticBatches[index].buffer) {
+            slot=hardwareStaticBatches+index;break;
+        }
+    if(!slot) for(index=0;index<HARDWARE_STATIC_BATCH_SLOTS;++index)
+        if(!hardwareStaticBatches[index].buffer) { slot=hardwareStaticBatches+index;break; }
+    if(!slot) {
+        slot=hardwareStaticBatches;
+        for(index=1;index<HARDWARE_STATIC_BATCH_SLOTS;++index)
+            if(hardwareStaticBatches[index].age<slot->age) slot=hardwareStaticBatches+index;
+    }
+    hardwareStaticBatchRelease(slot);
+    mq_glGenBuffers(1,&slot->buffer);
+    if(!slot->buffer) { HeapFree(GetProcessHeap(),0,vertices);HeapFree(GetProcessHeap(),0,states);return 0; }
+    mq_glGetIntegerv(MQ_GL_ARRAY_BUFFER_BINDING,&previous);
+    mq_glBindBuffer(MQ_GL_ARRAY_BUFFER,slot->buffer);
+    mq_glBufferData(MQ_GL_ARRAY_BUFFER,(ptrdiff_t)((SIZE_T)count*3*sizeof(*vertices)),vertices,MQ_GL_STATIC_DRAW);
+    mq_glBindBuffer(MQ_GL_ARRAY_BUFFER,(GLuint)previous);
+    HeapFree(GetProcessHeap(),0,vertices);
+    if(mq_glGetError()!=GL_NO_ERROR) { hardwareStaticBatchRelease(slot);HeapFree(GetProcessHeap(),0,states);return 0; }
+    slot->source=records;slot->count=count;slot->states=states;slot->age=++hardwareStaticBatchAge;
+    slot->textureVersion=hardwareStaticTextureVersion;
+    ++hardwareStaticUploads;
     return 1;
 }
 
@@ -298,6 +414,7 @@ static int initializeHardwareRenderer(void) {
 #pragma warning(disable:4191)
 #define MQ_GL_LOAD(name) mq_##name = (mq_##name##_proc)hardwareProc(#name); if (!mq_##name) return 0
     MQ_GL_LOAD(glBegin); MQ_GL_LOAD(glEnd); MQ_GL_LOAD(glVertex4d); MQ_GL_LOAD(glVertex3fv); MQ_GL_LOAD(glLoadMatrixd); MQ_GL_LOAD(glColor4d);
+    MQ_GL_LOAD(glPushMatrix); MQ_GL_LOAD(glPopMatrix);
     MQ_GL_LOAD(glVertexPointer); MQ_GL_LOAD(glColorPointer); MQ_GL_LOAD(glTexCoordPointer);
     MQ_GL_LOAD(glEnableClientState); MQ_GL_LOAD(glDisableClientState); MQ_GL_LOAD(glDrawArrays);
     MQ_GL_LOAD(glPushClientAttrib); MQ_GL_LOAD(glPopClientAttrib); MQ_GL_LOAD(glPushAttrib); MQ_GL_LOAD(glPopAttrib);
@@ -316,6 +433,9 @@ static int initializeHardwareRenderer(void) {
     if (!mq_glClientActiveTexture && hardwareAllowExtensions) mq_glClientActiveTexture = (mq_glClientActiveTexture_proc)hardwareProc("glClientActiveTextureARB");
     mq_glBindBuffer = hardwareAllowExtensions ? (mq_glBindBuffer_proc)hardwareProc("glBindBuffer") : 0;
     if (!mq_glBindBuffer && hardwareAllowExtensions) mq_glBindBuffer = (mq_glBindBuffer_proc)hardwareProc("glBindBufferARB");
+    mq_glGenBuffers = hardwareAllowExtensions ? (mq_glGenBuffers_proc)hardwareProc("glGenBuffers") : 0;
+    mq_glDeleteBuffers = hardwareAllowExtensions ? (mq_glDeleteBuffers_proc)hardwareProc("glDeleteBuffers") : 0;
+    mq_glBufferData = hardwareAllowExtensions ? (mq_glBufferData_proc)hardwareProc("glBufferData") : 0;
     mq_glSecondaryColorPointer = hardwareAllowExtensions ? (mq_glSecondaryColorPointer_proc)hardwareProc("glSecondaryColorPointer") : 0;
     mq_glFogCoordPointer = hardwareAllowExtensions ? (mq_glFogCoordPointer_proc)hardwareProc("glFogCoordPointer") : 0;
     mq_glBlendFuncSeparate = hardwareAllowExtensions ? (mq_glBlendFuncSeparate_proc)hardwareProc("glBlendFuncSeparate") : 0;
@@ -335,6 +455,13 @@ static int initializeHardwareRenderer(void) {
             _stricmp(renderer, "software") == 0) return 0;
     ZeroMemory(hardwareTextures, sizeof(hardwareTextures));
     hardwareRenderer = 1;
+    hardwareStaticUploads=hardwareStaticDraws=hardwareUvMatrixDraws=0;
+    hardwareStaticBatchRequested=0;
+    { char requested[32];DWORD length=GetEnvironmentVariableA("MQ3_GPU_STATIC_BUFFERS",requested,sizeof(requested));
+      hardwareStaticBatchRequested=length>0 && length<sizeof(requested) && _stricmp(requested,"0")!=0; }
+    hardwareUvMatrixRequested=0;
+    { char requested[32];DWORD length=GetEnvironmentVariableA("MQ3_GPU_UV_MATRIX",requested,sizeof(requested));
+      hardwareUvMatrixRequested=length>0 && length<sizeof(requested) && _stricmp(requested,"0")!=0; }
     hardwareProfileInitialize();
     hardwareProfileGpuInitialize(extensions);
     return 1;
@@ -347,6 +474,9 @@ static void hardwareReleaseTexture(int slot) {
 static void shutdownHardwareRenderer(void) {
     int slot;
     hardwareProfileDump();
+    for (slot=0;slot<HARDWARE_STATIC_BATCH_SLOTS;++slot) hardwareStaticBatchRelease(hardwareStaticBatches+slot);
+    hardwareStaticBatchAge=hardwareStaticTextureVersion=0;hardwareStaticBatchHint=hardwareStaticBatchRequested=0;
+    hardwareUvMatrixRequested=hardwareUvMatrixActive=0;
     for (slot = 0; slot < PLAYABLE_TEXTURE_SLOTS; ++slot) hardwareReleaseTexture(slot);
     if (hardwarePackedVertices) HeapFree(GetProcessHeap(),0,hardwarePackedVertices);
     hardwarePackedVertices = 0; hardwarePackedStates = 0; hardwarePackedCapacity = 0;
@@ -500,8 +630,32 @@ typedef struct hardwareView_s {
     double position[3],right[3],up[3],forward[3],focal,nearDistance;
 } hardwareView;
 
+static int hardwareUvMatrixBegin(double m00,double m01,double m10,double m11,double tx,double ty) {
+    GLdouble matrix[16]={m00,m10,0,0,m01,m11,0,0,0,0,1,0,tx,ty,0,1};
+    if(!hardwareRenderer || !hardwareUvMatrixRequested || hardwareUvMatrixActive) return 0;
+    mq_glGetIntegerv(MQ_GL_ACTIVE_TEXTURE,&hardwareUvPreviousActive);
+    mq_glGetIntegerv(GL_MATRIX_MODE,&hardwareUvPreviousMode);
+    mq_glActiveTexture(MQ_GL_TEXTURE0);
+    playableGlMatrixMode(GL_TEXTURE);
+    mq_glPushMatrix();mq_glLoadMatrixd(matrix);
+    playableGlMatrixMode((GLenum)hardwareUvPreviousMode);
+    mq_glActiveTexture((GLenum)hardwareUvPreviousActive);
+    hardwareUvMatrixActive=1;
+    ++hardwareUvMatrixDraws;
+    return 1;
+}
+static void hardwareUvMatrixEnd(void) {
+    if(!hardwareUvMatrixActive) return;
+    mq_glActiveTexture(MQ_GL_TEXTURE0);
+    playableGlMatrixMode(GL_TEXTURE);mq_glPopMatrix();
+    playableGlMatrixMode((GLenum)hardwareUvPreviousMode);
+    mq_glActiveTexture((GLenum)hardwareUvPreviousActive);
+    hardwareUvMatrixActive=0;
+}
+
 static int hardwareDrawBatch(const unsigned char *records, int count, const hardwareView *view) {
     int offset, unit;
+    hardwareStaticBatch *cached=0;
     int scissorX=0, scissorY=0, scissorWidth=surfaceWidth, scissorHeight=surfaceHeight;
     LONGLONG profileStarted=0;
     int lastBase = INT_MIN, lastLightmap = INT_MIN, lastOverlay = -1;
@@ -513,6 +667,11 @@ static int hardwareDrawBatch(const unsigned char *records, int count, const hard
     if (view && !clipSurfaceRectangle(view->x,view->y,view->width,view->height,
             &scissorX,&scissorY,&scissorWidth,&scissorHeight)) return 0;
     if (!scissorWidth || !scissorHeight) return count;
+    if(hardwareStaticBatchHint && view && hardwareStaticBatchRequested) {
+        cached=hardwareStaticBatchFind(records,count);
+        if(!cached && hardwareStaticBatchUpload(records,count)) cached=hardwareStaticBatchFind(records,count);
+        if(cached) ++hardwareStaticDraws;
+    }
     playableTraceBatch(records,count,view ? view->x : 0,view ? view->y : 0,
         view ? view->width : surfaceWidth,view ? view->height : surfaceHeight,
         view ? view->position : 0,view ? view->right : 0,view ? view->up : 0,view ? view->forward : 0,
@@ -545,7 +704,7 @@ static int hardwareDrawBatch(const unsigned char *records, int count, const hard
     if (mq_glBindBuffer) mq_glGetIntegerv(MQ_GL_ARRAY_BUFFER_BINDING,&previousArrayBuffer);
     mq_glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
     mq_glPushAttrib(GL_CURRENT_BIT);
-    if (mq_glBindBuffer) mq_glBindBuffer(MQ_GL_ARRAY_BUFFER,0);
+    if (mq_glBindBuffer) mq_glBindBuffer(MQ_GL_ARRAY_BUFFER,cached ? cached->buffer : 0);
     mq_glEnableClientState(GL_VERTEX_ARRAY); mq_glEnableClientState(GL_COLOR_ARRAY);
     mq_glDisableClientState(GL_NORMAL_ARRAY); mq_glDisableClientState(GL_INDEX_ARRAY);
     mq_glDisableClientState(GL_EDGE_FLAG_ARRAY);
@@ -557,44 +716,24 @@ static int hardwareDrawBatch(const unsigned char *records, int count, const hard
         else mq_glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     }
     for (offset=0;offset<count;) {
-        int chunk=count-offset, index, vertex, group;
+        int chunk=count-offset, group;
         if (chunk>HARDWARE_PACK_TRIANGLES) chunk=HARDWARE_PACK_TRIANGLES;
-        for (index=0;index<chunk;++index) {
-            playableTriangleBatchRecord command;
-            hardwarePackedState *state=&hardwarePackedStates[index];
-            int textured;
-            memcpy(&command,records+(SIZE_T)(offset+index)*sizeof(command),sizeof(command));
-            state->base=command.baseTextureSlot;state->lightmap=command.lightmapTextureSlot;
-            state->overlay=!view && command.vertex[0][2]<0.01f && command.vertex[1][2]<0.01f && command.vertex[2][2]<0.01f;
-            textured=(state->base>=0 && state->base<PLAYABLE_TEXTURE_SLOTS && textures[state->base].pixels) ||
-                (state->lightmap>=0 && state->lightmap<PLAYABLE_TEXTURE_SLOTS && textures[state->lightmap].pixels);
-            for (vertex=0;vertex<3;++vertex) {
-                const float *p=command.vertex[vertex];
-                hardwarePackedVertex *packed=&hardwarePackedVertices[index*3+vertex];
-                double light=p[7], depth=p[2];
-                if (view) {
-                    packed->position[0]=p[0];packed->position[1]=p[1];packed->position[2]=p[2];packed->position[3]=1.0;
-                } else {
-                    packed->position[0]=(p[0]*2.0/surfaceWidth-1.0)*depth;
-                    packed->position[1]=(1.0-p[1]*2.0/surfaceHeight)*depth;
-                    packed->position[2]=state->overlay ? 0.0 : depth-2.0*hardwareNear;packed->position[3]=depth;
-                }
-                packed->color[0]=command.vertexColor[vertex][0]/255.0*light*(textured ? 1.0 : command.fallbackRed/255.0);
-                packed->color[1]=command.vertexColor[vertex][1]/255.0*light*(textured ? 1.0 : command.fallbackGreen/255.0);
-                packed->color[2]=command.vertexColor[vertex][2]/255.0*light*(textured ? 1.0 : command.fallbackBlue/255.0);
-                packed->color[3]=command.vertexColor[vertex][3]/255.0;
-                packed->baseUV[0]=p[3];packed->baseUV[1]=p[4];packed->lightmapUV[0]=p[5];packed->lightmapUV[1]=p[6];
-            }
-        }
-        mq_glVertexPointer(4,GL_DOUBLE,sizeof(hardwarePackedVertex),hardwarePackedVertices[0].position);
-        mq_glColorPointer(4,GL_DOUBLE,sizeof(hardwarePackedVertex),hardwarePackedVertices[0].color);
-        mq_glClientActiveTexture(MQ_GL_TEXTURE0);mq_glTexCoordPointer(2,GL_FLOAT,sizeof(hardwarePackedVertex),hardwarePackedVertices[0].baseUV);
-        mq_glClientActiveTexture(MQ_GL_TEXTURE1);mq_glTexCoordPointer(2,GL_FLOAT,sizeof(hardwarePackedVertex),hardwarePackedVertices[0].lightmapUV);
+        if(!cached) hardwarePackRecords(records+(SIZE_T)offset*sizeof(playableTriangleBatchRecord),chunk,view!=0,
+            hardwarePackedVertices,hardwarePackedStates);
+        mq_glVertexPointer(4,GL_DOUBLE,sizeof(hardwarePackedVertex),cached ?
+            (const GLvoid *)offsetof(hardwarePackedVertex,position) : (const GLvoid *)hardwarePackedVertices[0].position);
+        mq_glColorPointer(4,GL_DOUBLE,sizeof(hardwarePackedVertex),cached ?
+            (const GLvoid *)offsetof(hardwarePackedVertex,color) : (const GLvoid *)hardwarePackedVertices[0].color);
+        mq_glClientActiveTexture(MQ_GL_TEXTURE0);mq_glTexCoordPointer(2,GL_FLOAT,sizeof(hardwarePackedVertex),cached ?
+            (const GLvoid *)offsetof(hardwarePackedVertex,baseUV) : (const GLvoid *)hardwarePackedVertices[0].baseUV);
+        mq_glClientActiveTexture(MQ_GL_TEXTURE1);mq_glTexCoordPointer(2,GL_FLOAT,sizeof(hardwarePackedVertex),cached ?
+            (const GLvoid *)offsetof(hardwarePackedVertex,lightmapUV) : (const GLvoid *)hardwarePackedVertices[0].lightmapUV);
         for (group=0;group<chunk;) {
-            hardwarePackedState *state=&hardwarePackedStates[group];
+            hardwarePackedState *states=cached ? cached->states+offset : hardwarePackedStates;
+            hardwarePackedState *state=&states[group];
             int end=group+1;
-            while (end<chunk && hardwarePackedStates[end].base==state->base &&
-                    hardwarePackedStates[end].lightmap==state->lightmap && hardwarePackedStates[end].overlay==state->overlay) ++end;
+            while (end<chunk && states[end].base==state->base &&
+                    states[end].lightmap==state->lightmap && states[end].overlay==state->overlay) ++end;
             /* Raster state stays constant through this submission except
              * for the screen-space depth override. Each texture unit can
              * keep its own binding when only the other changes. */
@@ -602,7 +741,7 @@ static int hardwareDrawBatch(const unsigned char *records, int count, const hard
             if (state->base!=lastBase || lastOverlay<0) hardwareTextureUnit(MQ_GL_TEXTURE0,state->base);
             if (state->lightmap!=lastLightmap || lastOverlay<0) hardwareTextureUnit(MQ_GL_TEXTURE1,state->lightmap);
             lastBase=state->base;lastLightmap=state->lightmap;lastOverlay=state->overlay;
-            mq_glDrawArrays(GL_TRIANGLES,group*3,(end-group)*3);++hardwareDrawCalls;
+            mq_glDrawArrays(GL_TRIANGLES,(cached ? offset+group : group)*3,(end-group)*3);++hardwareDrawCalls;
             group=end;
         }
         offset+=chunk;
