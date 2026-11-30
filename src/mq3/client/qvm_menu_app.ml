@@ -41,6 +41,17 @@ const MAX_TEXTURE_SLOTS=300
 /// @param message Argument 2 of `error`; passed as `"QVM menu: "+message`.
 function fail(message) return error(7688,"QVM menu: "+message) end function
 
+/// Mirror CL_Frame's disconnected-client fallback: when the last UI menu is
+/// popped, show the main menu and render it before presenting the next frame.
+/// @param ui Original QVM UI session with the disconnected client's catcher.
+/// @param now Current UI clock time in milliseconds.
+function restoreDisconnectedMenu(ui,now)
+  if uiSession.active(ui) then return false end if
+  reopened=uiSession.openMain(ui);if reopened is error then return reopened end if
+  refreshed=uiSession.frameQueued(ui,now,[]);if refreshed is error then return refreshed end if
+  return true
+end function
+
 /// Updates `session.videoWidth`, `session.videoHeight`, `session.videoRestart` during QVM menu app `runMenu`.
 /// @param archive Opened game archive supplying maps, models, textures or other assets. Record read through `archive.modArchive`.
 /// @param bootstrapMap Value used by `state=match.bootUiShellSettings(archive,bootstrapMap,1000,qvmRoot,session.settings)`.
@@ -105,6 +116,7 @@ function runMenu(archive,bootstrapMap,qvmRoot,session,openLevelSelect)
     frame=uiSession.frameQueued(ui,now,nativeEvents);if frame is error then audioOutput.shutdown();qvm2d.release(catalog);window.shutdown();match.shutdown(state);return frame end if
     commands.execute(state.context.commandState);state.context.console=[]
     if session.action!="" then break end if
+    reopened=restoreDisconnectedMenu(ui,now);if reopened is error then audioOutput.shutdown();qvm2d.release(catalog);window.shutdown();match.shutdown(state);return reopened end if
     if frameTiming.elapsed(lastSave,menuFrameStart)>=1000 then desktopSession.save(state,session);lastSave=menuFrameStart end if
     refreshed=qvm2d.refresh(catalog,state.context.renderQueue.commands,state.context.assets,state.context.assetKinds,SOURCE_WIDTH,SOURCE_HEIGHT,mode.width,mode.height);if refreshed is error then audioOutput.shutdown();qvm2d.release(catalog);window.shutdown();match.shutdown(state);return refreshed end if
     if len(catalog.textures)>uploadedTextures then uploaded=qvm2d.uploadFrom(catalog,uploadedTextures);if uploaded is error then audioOutput.shutdown();qvm2d.release(catalog);window.shutdown();match.shutdown(state);return uploaded end if;uploadedTextures=len(catalog.textures) end if
