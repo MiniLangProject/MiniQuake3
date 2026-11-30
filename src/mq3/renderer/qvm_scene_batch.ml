@@ -240,6 +240,19 @@ function refresh(prepared,catalog) return refreshWithGeometry(prepared,catalog,v
 function attachFog(prepared,catalog)
   if prepared==void or prepared.batch==void or prepared.geometry==void then return fail("prepared batch is required") end if
   if catalog==void then return 0 end if
+  // A map may contain fog while a particular entity view does not. Skip the empty
+  // overlay and repeated per-pass triangle scans, including after a view
+  // leaves a fog volume and its previously retained batch must be cleared.
+  hasFog=false
+  for each triangle in prepared.geometry.triangles if triangle.fogIndex>0 and triangle.fogIndex<len(catalog.fogs) then hasFog=true;break end if end for
+  if not hasFog then for each triangle in prepared.depthHackGeometry.triangles if triangle.fogIndex>0 and triangle.fogIndex<len(catalog.fogs) then hasFog=true;break end if end for end if
+  if not hasFog then
+    prepared.batch.fogBatch=void;prepared.batch.fogCatalog=void
+    prepared.depthHackBatch.fogBatch=void;prepared.depthHackBatch.fogCatalog=void
+    for each pass in prepared.batch.passes pass.fogIndexes=[];pass.initialized=false end for
+    for each pass in prepared.depthHackBatch.passes pass.fogIndexes=[];pass.initialized=false end for
+    return 0
+  end if
   attached=worldBatch.attachFog(prepared.batch,prepared.geometry,catalog);if attached is error then return attached end if
   depthAttached=worldBatch.attachFog(prepared.depthHackBatch,prepared.depthHackGeometry,catalog);if depthAttached is error then return depthAttached end if
   return attached+depthAttached
@@ -251,7 +264,13 @@ end function
 function attachDynamicLights(prepared,catalog,lightCatalog)
   if prepared==void or prepared.batch==void or prepared.dynamicGeometry==void then return fail("prepared batch is required") end if
   if lightCatalog==void then return 0 end if
-  count=prepared.dynamicGeometry.triangleCount;origins=array(count,void);axes=array(count,void);bounds=array(count,void);index=0
+  count=prepared.dynamicGeometry.triangleCount
+  if count==0 then
+    // Player and effect triangles do not receive the oriented brush-model
+    // projection. Avoid an empty native batch for every combat light.
+    prepared.batch.dlightBatch=void;prepared.batch.dlightCatalog=void;return 0
+  end if
+  origins=array(count,void);axes=array(count,void);bounds=array(count,void);index=0
   for each resolved in catalog.triangles if not depthHack(resolved.triangle) and receivesDynamicLight(catalog,resolved) then origins[index]=resolved.triangle.dynamicLightOrigin;axes[index]=resolved.triangle.dynamicLightAxis;bounds[index]=resolved.triangle.dynamicLightBounds;index=index+1 end if end for
   receiveFlags=array(len(catalog.materials),true);return worldBatch.attachDynamicLightsOriented(prepared.batch,prepared.dynamicGeometry,receiveFlags,lightCatalog,origins,axes,bounds)
 end function

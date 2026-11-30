@@ -980,12 +980,13 @@ function drawMaterialsLitTarget(batch,projection,nowMilliseconds,lights,area)
   if batch==void or batch.base==void or batch.passes==void or nowMilliseconds<0 then return fail("invalid material draw") end if
   drawn=0;value=0;multitexture.setState(multitexture.BLEND_OPAQUE,false,true);multitexture.setAlphaTest(multitexture.ALPHA_TEST_NONE);multitexture.setTextureClamp(false);multitexture.setPolygonOffset(false)
   if batch.base.count>0 then if area==void then value=window.submitWorldTriangleBatch(batch.base,projection) else value=window.submitWorldTriangleBatchViewport(batch.base,projection,area) end if;if value is error then return value end if;drawn=drawn+value end if
-  lightsDrawn=false
+  lightsDrawn=false;leftDir=void
   for each pass in batch.passes
     // A retained PVS selection can leave material passes with no triangles.
     if pass.commands.count>0 then
     if not lightsDrawn and pass.sort>3.0 then if batch.dlightBatch!=void and lights!=void and len(lights)>0 then if area==void then value=dynamicLights.draw(batch.dlightBatch,batch.dlightCatalog,lights,projection) else value=dynamicLights.drawViewport(batch.dlightBatch,batch.dlightCatalog,lights,projection,area) end if;if value is error then return value end if;drawn=drawn+value end if;lightsDrawn=true end if
-    updated=updatePassAxesFog(pass,projection.position,[0.0-projection.right[0],0.0-projection.right[1],0.0-projection.right[2]],projection.up,nowMilliseconds,batch.fogCatalog);if updated is error then return updated end if
+    if leftDir==void then leftDir=[0.0-projection.right[0],0.0-projection.right[1],0.0-projection.right[2]] end if
+    updated=updatePassAxesFog(pass,projection.position,leftDir,projection.up,nowMilliseconds,batch.fogCatalog);if updated is error then return updated end if
     multitexture.setState(pass.stage.blend,pass.depthEqual,pass.stage.depthWrite);multitexture.setAlphaTest(pass.stage.alphaTest);multitexture.setTextureClamp(pass.stage.clampTexture);multitexture.setPolygonOffset(pass.polygonOffset)
     if area==void then value=window.submitWorldTriangleBatch(pass.commands,projection) else value=window.submitWorldTriangleBatchViewport(pass.commands,projection,area) end if;if value is error then return value end if;drawn=drawn+value
     end if

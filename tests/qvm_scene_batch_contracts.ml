@@ -39,6 +39,9 @@ function main(args)
   attached=sceneBatch.attachFog(refreshed,fogCatalog);count=count+require(attached==1 and refreshed.batch.fogBatch.commands.count==1 and refreshed.batch.fogBatch.fogIndexes==[2],"QVM inline BSP triangle reaches the final fog overlay")
   catalog.triangles[0]=sceneMaterials.ResolvedTriangle(sourceTriangle(8.0,red,[12,34,56,78],0),-1);refogged=sceneBatch.refresh(refreshed,catalog);if refogged is error then return refogged end if;attached=sceneBatch.attachFog(refogged,fogCatalog)
   count=count+require(attached==1 and refogged.batch.fogBatch.sourcePositions[0][0][0]==8.0,"refreshed QVM geometry rebuilds fog coordinates from the current frame")
+  clearSource=sourceTriangle(9.0,red,white,0);clearSource.fogIndex=0;catalog.triangles[0]=sceneMaterials.ResolvedTriangle(clearSource,-1)
+  cleared=sceneBatch.refresh(refogged,catalog);if cleared is error then return cleared end if;attached=sceneBatch.attachFog(cleared,fogCatalog)
+  count=count+require(attached==0 and cleared.batch.fogBatch==void and cleared.batch.fogCatalog==void,"a scene leaving a fog volume drops its old overlay")
 
   image=materials.Image(1,1,bytes([255,255,255,255]))
   stage=materials.RuntimeStage(["fx"],[image],[336],0.0,[materials.UvMod("entitytranslate",0.0,0.0,0.0,0.0,0.0,0.0,shaderParser.blankWave())],materials.BLEND_ADD,materials.ALPHA_TEST_NONE,"texture","identitylighting",shaderParser.blankWave(),"identity",shaderParser.blankWave(),[255,255,255,255],false,false,false,false,256.0,[])
@@ -56,6 +59,9 @@ function main(args)
   movedBrush=sourceTriangle(6.0,white,white,1);movedBrush.dynamicLight=true;movedBrush.dynamicLightOrigin=[6.0,0.0,0.0];movedBrush.dynamicLightAxis=identity;movedBrush.dynamicLightBounds=brushBounds;brushCatalog.triangles[0]=sceneMaterials.ResolvedTriangle(movedBrush,0);brushRefreshed=sceneBatch.refresh(brushPrepared,brushCatalog);if brushRefreshed is error then return brushRefreshed end if;attached=sceneBatch.attachDynamicLights(brushRefreshed,brushCatalog,lightCatalog)
   count=count+require(attached==1 and brushRefreshed.batch.dlightBatch.triangles[0].vertices[0].position[0]==6.0 and brushRefreshed.batch.dlightBatch.origins[0]==[6.0,0.0,0.0],"moving brush refreshes projected geometry and local-light orientation")
   projected=dynamicLights.update(brushRefreshed.batch.dlightBatch,lightCatalog,dynamicLights.Light([6.0,0.0,0.0],8.0,[1.0,0.5,0.25],false));count=count+require(projected==1 and brushRefreshed.batch.dlightBatch.commands.count==1,"retained brush geometry produces a projected dynamic-light draw")
+  brushCatalog.triangles[0]=sceneMaterials.ResolvedTriangle(sourceTriangle(7.0,white,white,1),0)
+  unlitBrush=sceneBatch.refresh(brushRefreshed,brushCatalog);if unlitBrush is error then return unlitBrush end if;attached=sceneBatch.attachDynamicLights(unlitBrush,brushCatalog,lightCatalog)
+  count=count+require(attached==0 and unlitBrush.batch.dlightBatch==void and unlitBrush.batch.dlightCatalog==void,"a view without receiving brush geometry clears stale projected lights")
 
   depthCatalog=catalogFor([sourceTriangle(10.0,white,white,0),sourceTriangleFx(11.0,white,white,0,8)],[]);depthPrepared=sceneBatch.build(depthCatalog);if depthPrepared is error then return depthPrepared end if
   count=count+require(depthPrepared.geometry.triangleCount==1 and depthPrepared.depthHackGeometry.triangleCount==1,"RF_DEPTHHACK geometry is isolated for the compressed viewmodel depth range")
@@ -78,7 +84,7 @@ function main(args)
   count=count+require(shrunk.batch.base.count==0 and shrunk.depthHackBatch.base.count==1 and shrunk.depthHackBatch.base.data==shrunkFresh.depthHackBatch.base.data,"removed geometry and stale commands disappear when regular and weapon groups shrink")
   movedBrush.dynamicLight=false;unlit=sceneBatch.refresh(brushPrepared,brushCatalog);if unlit is error then return unlit end if
   attached=sceneBatch.attachDynamicLights(unlit,brushCatalog,lightCatalog)
-  count=count+require(attached==0 and unlit.dynamicGeometry.triangleCount==0 and len(unlit.batch.dlightBatch.triangles)==0,"removing the last light receiver clears its oriented overlay")
+  count=count+require(attached==0 and unlit.dynamicGeometry.triangleCount==0 and unlit.batch.dlightBatch==void,"removing the last light receiver clears its oriented overlay")
   rejectedShadow=sourceTriangle(14.0,white,white,0);rejectedShadow.shaderName=sceneBatch.PROJECTION_SHADOW_SHADER;shadowPolicy=catalogFor([sourceTriangle(13.0,white,white,0),rejectedShadow],[]);shadowPrepared=sceneBatch.build(shadowPolicy);if shadowPrepared is error then return shadowPrepared end if
   count=count+require(shadowPrepared.geometry.triangleCount==1 and shadowPrepared.geometry.triangles[0].vertices[0].position[0]==13.0,"material-rejected projection shadow is omitted instead of rendered as fallback geometry")
 
