@@ -9,6 +9,7 @@ import mq3.shared.q_shared_header as qSharedLimits
 import std.ds.hashmap as maps
 import mq3.renderer.player_skins as playerSkins
 import mq3.renderer.shader_parser as shaderParser
+import mq3.renderer.shader_index as shaderIndex
 import mq3.renderer.shader_remap as shaderRemap
 import std.string as strings
 
@@ -408,6 +409,13 @@ function bindTriangle(output,triangle,outputIndex,archive,assets,kinds,endSlot)
       index=materialIndex(output.materials,shaderName)
       if index<0 then
         runtime=materials.runtimeStagesCached(archive,output.scriptIndex,shaderName,output.nextTextureSlot,endSlot,output.imageCache)
+        // The original cgame registers lightningBoltNew, but Retail pak0 only
+        // defines lightningBolt. Keep the registered handle/name, and borrow
+        // its two additive stages only when neither a mod shader definition
+        // nor a same-name image supplied a usable lightningBoltNew material.
+        if stringEqualsIgnoreCaseAscii(shaderName,"lightningBoltNew") and output.scriptIndex!=void and shaderIndex.find(output.scriptIndex,shaderName)==void and not hasImage(runtime[0]) then
+          runtime=materials.runtimeStagesCached(archive,output.scriptIndex,"lightningBolt",output.nextTextureSlot,endSlot,output.imageCache)
+        end if
         stages=runtime[0];output.nextTextureSlot=runtime[1]
         firstName="";firstImage=void;firstSlot=-1
         for each stage in stages if firstSlot<0 and len(stage.images)>0 then firstName=stage.imageNames[0];firstImage=stage.images[0];firstSlot=stage.slots[0] end if end for

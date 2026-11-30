@@ -322,6 +322,7 @@ def main():
     scripts.append(("test_portal_clip_large.py",[]))
     if args.data_root: scripts.append(("test_qvm_player_skin_warm.py",["--data-root",str(args.data_root)]))
     scripts.append(("test_qvm_scene_materials.py",[]))
+    if args.data_root: scripts.append(("test_qvm_lightning_retail.py",["--data-root",str(args.data_root)]))
     scripts.append(("test_qvm_scene_batch.py",[]))
     scripts.append(("test_mark_fragments.py",["--pak",str(args.data_root / "baseq3/pak0.pk3")] if args.data_root else []))
     scripts.append(("test_qvm_viewport.py",[]))
