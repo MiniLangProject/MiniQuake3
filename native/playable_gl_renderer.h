@@ -17,6 +17,9 @@
 #define MQ_GL_ARRAY_BUFFER 0x8892
 #define MQ_GL_SECONDARY_COLOR_ARRAY 0x845E
 #define MQ_GL_FOG_COORD_ARRAY 0x8457
+#define MQ_GL_TIMESTAMP 0x8E28
+#define MQ_GL_QUERY_RESULT 0x8866
+#define MQ_GL_QUERY_RESULT_AVAILABLE 0x8867
 #define HARDWARE_PACK_TRIANGLES 4096
 
 #define MQ_GL_PROC(ret,name,args) typedef ret (APIENTRY *mq_##name##_proc) args; static mq_##name##_proc mq_##name
@@ -71,6 +74,11 @@ MQ_GL_PROC(void,glReadBuffer,(GLenum));
 MQ_GL_PROC(void,glGetIntegerv,(GLenum,GLint *));
 MQ_GL_PROC(void,glGetDoublev,(GLenum,GLdouble *));
 MQ_GL_PROC(GLenum,glGetError,(void));
+MQ_GL_PROC(void,glGenQueries,(GLsizei,GLuint *));
+MQ_GL_PROC(void,glDeleteQueries,(GLsizei,const GLuint *));
+MQ_GL_PROC(void,glQueryCounter,(GLuint,GLenum));
+MQ_GL_PROC(void,glGetQueryObjectiv,(GLuint,GLenum,GLint *));
+MQ_GL_PROC(void,glGetQueryObjectui64v,(GLuint,GLenum,unsigned __int64 *));
 #undef MQ_GL_PROC
 
 static int hardwareRenderer;
@@ -99,15 +107,22 @@ static int hardwareTextureBits;
  * file I/O. Records are bounded, retained in native memory and written once
  * during shutdown, after rendering has finished. */
 #define HARDWARE_PROFILE_MAX_FRAMES 4096
+#define HARDWARE_PROFILE_GPU_SLOTS 64
 #ifndef MQ3_PROFILE_COUNTER
 #define MQ3_PROFILE_COUNTER QueryPerformanceCounter
 #endif
 typedef struct hardwareProfileFrame_s {
     LONGLONG span,draw,swap;
+    unsigned __int64 gpuNanoseconds;
     unsigned int drawCalls,triangles;
+    int gpuAvailable;
 } hardwareProfileFrame;
 typedef struct hardwareProfile_s {
     int enabled,frameActive;
+    int gpuRequested,gpuEnabled,gpuActive;
+    unsigned int gpuActiveSlot,gpuResolved;
+    GLuint gpuStart[HARDWARE_PROFILE_GPU_SLOTS],gpuEnd[HARDWARE_PROFILE_GPU_SLOTS];
+    unsigned int gpuPendingFrame[HARDWARE_PROFILE_GPU_SLOTS];
     char path[32768];
     LONGLONG frequency,frameStarted,frameDraw;
     LONGLONG totalSpan,totalDraw,totalSwap;
@@ -119,11 +134,46 @@ static LONGLONG hardwareProfileCounter(void) {
     LARGE_INTEGER value;
     MQ3_PROFILE_COUNTER(&value);return value.QuadPart;
 }
+static void hardwareProfileGpuResolve(unsigned int slot,int wait) {
+    unsigned int frame=hardwareProfile.gpuPendingFrame[slot];
+    unsigned __int64 start,end;
+    GLint available=0;
+    if(frame==0xffffffffu) return;
+    if(!wait) {
+        mq_glGetQueryObjectiv(hardwareProfile.gpuEnd[slot],MQ_GL_QUERY_RESULT_AVAILABLE,&available);
+        if(!available) return;
+    }
+    mq_glGetQueryObjectui64v(hardwareProfile.gpuStart[slot],MQ_GL_QUERY_RESULT,&start);
+    mq_glGetQueryObjectui64v(hardwareProfile.gpuEnd[slot],MQ_GL_QUERY_RESULT,&end);
+    if(frame<HARDWARE_PROFILE_MAX_FRAMES && end>=start) {
+        hardwareProfile.frames[frame].gpuNanoseconds=end-start;
+        hardwareProfile.frames[frame].gpuAvailable=1;
+        ++hardwareProfile.gpuResolved;
+    }
+    hardwareProfile.gpuPendingFrame[slot]=0xffffffffu;
+}
+static void hardwareProfileGpuBegin(void) {
+    unsigned int slot;
+    if(!hardwareProfile.gpuEnabled || hardwareProfile.frameCount>=HARDWARE_PROFILE_MAX_FRAMES) return;
+    slot=hardwareProfile.frameCount%HARDWARE_PROFILE_GPU_SLOTS;
+    hardwareProfileGpuResolve(slot,0);
+    if(hardwareProfile.gpuPendingFrame[slot]!=0xffffffffu) return;
+    hardwareProfile.gpuActiveSlot=slot;hardwareProfile.gpuActive=1;
+    hardwareProfile.gpuPendingFrame[slot]=hardwareProfile.frameCount;
+    mq_glQueryCounter(hardwareProfile.gpuStart[slot],MQ_GL_TIMESTAMP);
+}
+static void hardwareProfileGpuEnd(void) {
+    if(!hardwareProfile.gpuActive) return;
+    mq_glQueryCounter(hardwareProfile.gpuEnd[hardwareProfile.gpuActiveSlot],MQ_GL_TIMESTAMP);
+    hardwareProfile.gpuActive=0;
+}
 static void hardwareProfileInitialize(void) {
     LARGE_INTEGER frequency;
     DWORD length;
     char requested[32];
     hardwareProfile.enabled=hardwareProfile.frameActive=0;
+    hardwareProfile.gpuRequested=hardwareProfile.gpuEnabled=hardwareProfile.gpuActive=0;
+    hardwareProfile.gpuResolved=0;
     hardwareProfile.frameCount=0;
     hardwareProfile.totalSpan=hardwareProfile.totalDraw=hardwareProfile.totalSwap=0;
     hardwareProfile.frameDraw=0;
@@ -134,6 +184,9 @@ static void hardwareProfileInitialize(void) {
     if(length>=sizeof(hardwareProfile.path)) hardwareProfile.path[0]=0;
     if(!QueryPerformanceFrequency(&frequency) || frequency.QuadPart<=0) { hardwareProfile.path[0]=0;return; }
     hardwareProfile.frequency=frequency.QuadPart;hardwareProfile.enabled=1;
+    ZeroMemory(hardwareProfile.frames,sizeof(hardwareProfile.frames));
+    length=GetEnvironmentVariableA("MQ3_RENDER_PROFILE_GPU",requested,sizeof(requested));
+    hardwareProfile.gpuRequested=length>0 && length<sizeof(requested) && _stricmp(requested,"0")!=0;
 }
 static void hardwareProfilePresent(LONGLONG swapStarted,LONGLONG finished) {
     LONGLONG span,swap;
@@ -152,6 +205,9 @@ static void hardwareProfileDump(void) {
     unsigned int index,recorded=hardwareProfile.frameCount;
     double scale;
     if(!hardwareProfile.enabled) return;
+    if(hardwareProfile.gpuEnabled) {
+        for(index=0;index<HARDWARE_PROFILE_GPU_SLOTS;++index) hardwareProfileGpuResolve(index,1);
+    }
     hardwareProfile.enabled=hardwareProfile.frameActive=0;
     if(hardwareProfile.path[0]) {
         FILE *requested=0;
@@ -161,17 +217,26 @@ static void hardwareProfileDump(void) {
     if(recorded>HARDWARE_PROFILE_MAX_FRAMES) recorded=HARDWARE_PROFILE_MAX_FRAMES;
     fprintf(file,"MQ3_RENDER_PROFILE version=1 frames=%u recorded=%u maxRecords=%u\n",
         hardwareProfile.frameCount,recorded,HARDWARE_PROFILE_MAX_FRAMES);
-    fprintf(file,"SCOPE CPU timings only; nativeDraw=hardwareDrawBatch; swap=SwapBuffers; span=hardwareBeginFrame-through-present; outsideDrawSwap includes MiniLang and other native work, not GPU time\n");
+    fprintf(file,"SCOPE CPU span/draw/swap; optional GPU timestamp interval from beginFrame to pre-swap present, excluding SwapBuffers; GPU and CPU intervals can overlap\n");
+    if(hardwareProfile.gpuRequested) fprintf(file,"GPU timerQuery=%s resolved=%u\n",
+        hardwareProfile.gpuEnabled ? "enabled" : "unsupported",hardwareProfile.gpuResolved);
     for(index=0;index<recorded;++index) {
         const hardwareProfileFrame *frame=&hardwareProfile.frames[index];
         fprintf(file,"FRAME index=%u spanMs=%.9f nativeDrawMs=%.9f swapMs=%.9f outsideDrawSwapMs=%.9f drawCalls=%u triangles=%u\n",
             index,frame->span*scale,frame->draw*scale,frame->swap*scale,
             (frame->span-frame->draw-frame->swap)*scale,frame->drawCalls,frame->triangles);
+        if(hardwareProfile.gpuEnabled && frame->gpuAvailable)
+            fprintf(file,"GPU_FRAME index=%u gpuMs=%.9f\n",index,frame->gpuNanoseconds/1000000.0);
     }
     fprintf(file,"TOTAL frames=%u spanMs=%.9f nativeDrawMs=%.9f swapMs=%.9f outsideDrawSwapMs=%.9f\n",
         hardwareProfile.frameCount,hardwareProfile.totalSpan*scale,hardwareProfile.totalDraw*scale,
         hardwareProfile.totalSwap*scale,(hardwareProfile.totalSpan-hardwareProfile.totalDraw-hardwareProfile.totalSwap)*scale);
     if(file!=stderr) fclose(file);else fflush(file);hardwareProfile.path[0]=0;
+    if(hardwareProfile.gpuEnabled) {
+        mq_glDeleteQueries(HARDWARE_PROFILE_GPU_SLOTS,hardwareProfile.gpuStart);
+        mq_glDeleteQueries(HARDWARE_PROFILE_GPU_SLOTS,hardwareProfile.gpuEnd);
+    }
+    hardwareProfile.gpuEnabled=0;
 }
 
 static int hardwareEnsurePacking(int triangles) {
@@ -197,6 +262,32 @@ static FARPROC hardwareProc(const char *name) {
     if (extension && extension != (PROC)1 && extension != (PROC)2 &&
             extension != (PROC)3 && extension != (PROC)-1) return (FARPROC)extension;
     return GetProcAddress(openGLModule, name);
+}
+static void hardwareProfileGpuInitialize(const GLubyte *extensions) {
+    unsigned int index;
+    if(!hardwareProfile.gpuRequested || !extensions ||
+            !strstr((const char *)extensions,"GL_ARB_timer_query")) return;
+#pragma warning(push)
+#pragma warning(disable:4191)
+    mq_glGenQueries=(mq_glGenQueries_proc)hardwareProc("glGenQueries");
+    mq_glDeleteQueries=(mq_glDeleteQueries_proc)hardwareProc("glDeleteQueries");
+    mq_glQueryCounter=(mq_glQueryCounter_proc)hardwareProc("glQueryCounter");
+    mq_glGetQueryObjectiv=(mq_glGetQueryObjectiv_proc)hardwareProc("glGetQueryObjectiv");
+    mq_glGetQueryObjectui64v=(mq_glGetQueryObjectui64v_proc)hardwareProc("glGetQueryObjectui64v");
+#pragma warning(pop)
+    if(!mq_glGenQueries || !mq_glDeleteQueries || !mq_glQueryCounter ||
+            !mq_glGetQueryObjectiv || !mq_glGetQueryObjectui64v) return;
+    mq_glGenQueries(HARDWARE_PROFILE_GPU_SLOTS,hardwareProfile.gpuStart);
+    mq_glGenQueries(HARDWARE_PROFILE_GPU_SLOTS,hardwareProfile.gpuEnd);
+    for(index=0;index<HARDWARE_PROFILE_GPU_SLOTS;++index) {
+        if(hardwareProfile.gpuStart[index] && hardwareProfile.gpuEnd[index]) continue;
+        mq_glDeleteQueries(HARDWARE_PROFILE_GPU_SLOTS,hardwareProfile.gpuStart);
+        mq_glDeleteQueries(HARDWARE_PROFILE_GPU_SLOTS,hardwareProfile.gpuEnd);
+        return;
+    }
+    for(index=0;index<HARDWARE_PROFILE_GPU_SLOTS;++index)
+        hardwareProfile.gpuPendingFrame[index]=0xffffffffu;
+    hardwareProfile.gpuEnabled=1;
 }
 
 static int initializeHardwareRenderer(void) {
@@ -245,6 +336,7 @@ static int initializeHardwareRenderer(void) {
     ZeroMemory(hardwareTextures, sizeof(hardwareTextures));
     hardwareRenderer = 1;
     hardwareProfileInitialize();
+    hardwareProfileGpuInitialize(extensions);
     return 1;
 }
 
@@ -574,6 +666,7 @@ static void hardwareLine(int x0,int y0,int x1,int y1,int red,int green,int blue)
 
 static void hardwareBeginFrame(int red,int green,int blue) {
     if(hardwareProfile.enabled) { hardwareProfile.frameStarted=hardwareProfileCounter();hardwareProfile.frameDraw=0;hardwareProfile.frameActive=1; }
+    if(hardwareProfile.gpuEnabled) hardwareProfileGpuBegin();
     hardwareDrawCalls=hardwareTriangles=0; hardwareNear=1.0;
     mq_glDisable(GL_SCISSOR_TEST); mq_glDepthMask(GL_TRUE); mq_glStencilMask(255);
     mq_glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);

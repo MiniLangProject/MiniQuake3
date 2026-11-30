@@ -27,6 +27,7 @@ int main(int argc,char **argv) {
     char text[4096];
     size_t bytes;
     LONGLONG span,draw,swap;
+    int gpuSupported;
     if(argc!=2) return 2;
     SetEnvironmentVariableA("MQ3_RENDER_PROFILE",0);
     if(!playable_window_create(128,128) || !hardwareRenderer) return 3;
@@ -58,6 +59,19 @@ int main(int argc,char **argv) {
     if(!playable_window_create(128,128) || !hardwareRenderer || !hardwareProfile.enabled || hardwareProfile.path[0]) return 14;
     if(!drawFrame()) return 15;
     playable_window_shutdown();
-    puts("PASS: render profile default-off zero clock calls, exact draw/swap/frame accounting, bounded storage and shutdown-only dump");
+    SetEnvironmentVariableA("MQ3_RENDER_PROFILE_GPU","1");
+    SetEnvironmentVariableA("MQ3_RENDER_PROFILE_FILE",argv[1]);
+    if(!playable_window_create(128,128) || !hardwareRenderer || !hardwareProfile.gpuRequested) return 16;
+    gpuSupported=hardwareProfile.gpuEnabled;
+    for(frame=0;frame<3;++frame) if(!drawFrame()) return 17;
+    playable_window_shutdown();
+    if(fopen_s(&file,argv[1],"rb") || !file) return 18;
+    bytes=fread(text,1,sizeof(text)-1,file);text[bytes]=0;fclose(file);
+    if(gpuSupported) {
+        if(!strstr(text,"GPU timerQuery=enabled resolved=3") ||
+                !strstr(text,"GPU_FRAME index=2 gpuMs=")) return 19;
+    } else if(!strstr(text,"GPU timerQuery=unsupported resolved=0")) return 20;
+    SetEnvironmentVariableA("MQ3_RENDER_PROFILE_GPU",0);
+    puts("PASS: render profile default-off, exact CPU accounting, bounded storage and optional GPU timer queries");
     return 0;
 }

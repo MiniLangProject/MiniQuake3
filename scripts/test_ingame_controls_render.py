@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 from build import build_file_lock, build_native, native_build_lock, minilang_inputs, valid_minilang_cache
@@ -106,7 +107,7 @@ end function
 """
 
 CPU_START = """    replayCpuPrevious=replayCycles(replayThread,replayCycleBuffer)
-    replayGcBefore=gc_stat(0);replayBackgroundBefore=gc_stat(16)
+    replayGcBefore=gc_stat(0);replayBackgroundBefore=gc_stat(16);replayGcPauseBefore=gc_stat(18)
     replayExpandBefore=pipelineProfile.expansion
     replayMaterialBefore=pipelineProfile.material
     replayBatchBefore=pipelineProfile.batch
@@ -125,8 +126,13 @@ CPU_FINISH = """    replayCpuFrame=0
       replayCpuFrame=replayCpuFrame+replayCpuDeltas[replayStage]
     end for
     replayPresentTotal=replayPresentTotal+audioStartedAt-replayPresentAt
-    if elapsedFrameMs>=PROFILE_MIN_MS then print "CPU_FRAME frame="+str(frames)+" wall_ms="+str(elapsedFrameMs)+" game="+str(afterGame-startedAt)+" cgame="+str(afterCgame-afterGame)+" expand="+str(pipelineProfile.expansion-replayExpandBefore)+" materials="+str(pipelineProfile.material-replayMaterialBefore)+" scene_batch="+str(pipelineProfile.batch-replayBatchBefore)+" portals="+str(portalPrepareMs-replayPortalBefore)+" world_rebuild="+str(worldRebuildMs-replayRebuildBefore)+" draw="+str(replayPresentAt-afterBatch)+" world_draw="+str(worldDrawMs-replayWorldDrawBefore)+" scene_draw="+str(sceneDrawMs-replaySceneDrawBefore)+" worker_wait="+str(workerWaitMs-replayWorkerWaitBefore)+" overlay="+str(overlayMs-replayOverlayBefore)+" views="+str(len(preparedViews))+" present="+str(audioStartedAt-replayPresentAt)+" new_scene_textures="+str(len(qvmCatalog.textures)-replayTexturesBefore)+" gc_delta="+str(gc_stat(0)-replayGcBefore)+" background_gc_delta="+str(gc_stat(16)-replayBackgroundBefore)+" cycles="+str(replayCpuFrame)+" geometry_cycles="+str(replayCpuDeltas[3])+" present_cycles="+str(replayCpuDeltas[6])+" scene_image_decodes="+str(qvmCatalog.imageCache.misses-replaySceneDecodesBefore) end if
+    if elapsedFrameMs>=PROFILE_MIN_MS then print "CPU_FRAME frame="+str(frames)+" wall_ms="+str(elapsedFrameMs)+" game="+str(afterGame-startedAt)+" cgame="+str(afterCgame-afterGame)+" expand="+str(pipelineProfile.expansion-replayExpandBefore)+" materials="+str(pipelineProfile.material-replayMaterialBefore)+" scene_batch="+str(pipelineProfile.batch-replayBatchBefore)+" portals="+str(portalPrepareMs-replayPortalBefore)+" world_rebuild="+str(worldRebuildMs-replayRebuildBefore)+" draw="+str(replayPresentAt-afterBatch)+" world_draw="+str(worldDrawMs-replayWorldDrawBefore)+" scene_draw="+str(sceneDrawMs-replaySceneDrawBefore)+" worker_wait="+str(workerWaitMs-replayWorkerWaitBefore)+" overlay="+str(overlayMs-replayOverlayBefore)+" views="+str(len(preparedViews))+" present="+str(audioStartedAt-replayPresentAt)+" new_scene_textures="+str(len(qvmCatalog.textures)-replayTexturesBefore)+" gc_delta="+str(gc_stat(0)-replayGcBefore)+" background_gc_delta="+str(gc_stat(16)-replayBackgroundBefore)+" gc_pause_ticks="+str(gc_stat(18)-replayGcPauseBefore)+" cycles="+str(replayCpuFrame)+" geometry_cycles="+str(replayCpuDeltas[3])+" present_cycles="+str(replayCpuDeltas[6])+" scene_image_decodes="+str(qvmCatalog.imageCache.misses-replaySceneDecodesBefore) end if
     if elapsedFrameMs>=PROFILE_MIN_MS then print "CPU_STAGE frame="+str(frames)+" ui="+str(afterSimulation-afterCgame)+" geometry="+str(afterGeometry-afterSimulation)+" hud="+str(afterHud-afterGeometry)+" video="+str(afterVideoBind-afterHud)+" sound_apply="+str(afterSoundApply-afterVideoBind)+" texture_upload="+str(afterBatch-afterSoundApply)+" draw3d="+str(draw3dMs-replayDraw3dBefore)+" audio="+str(elapsedFrameMs-(audioStartedAt-startedAt)) end if
+    if elapsedFrameMs>=PROFILE_MIN_MS then
+      for each replayView in pipelineProfile.viewRecords
+        print "CPU_VIEW frame="+str(frames)+" view="+str(replayView[0])+" entities="+str(replayView[1])+" polys="+str(replayView[2])+" triangles="+str(replayView[3])+" models="+str(replayView[4])+" sprites="+str(replayView[5])+" expand="+str(replayView[6])+" material="+str(replayView[7])+" batch="+str(replayView[8])+" frame_misses="+str(replayView[9])+" transform_misses="+str(replayView[10])+" central_requested_bytes="+str(replayView[11])+" gc_pause_ticks="+str(replayView[12])
+      end for
+    end if
     if elapsedFrameMs>=PROFILE_MIN_MS then
       replayTextureIndex=replayTexturesBefore
       while replayTextureIndex<len(qvmCatalog.textures)
@@ -144,6 +150,15 @@ def replace_boundary(text: str, anchor: str, replacement: str) -> str:
 
 
 def add_cpu_profile(text: str, loop: str, finish: str, slow: str, profile_min_ms: int) -> str:
+    text = replace_boundary(text, "  batch\nend struct\n/// Stores QVM preview app screen point",
+                            "  batch\n  viewRecords\nend struct\n/// Stores QVM preview app screen point")
+    text = replace_boundary(text, "PipelineProfile(0,0,0)", "PipelineProfile(0,0,0,[])")
+    text = replace_boundary(text, "  result=lists.List.withCapacity(len(views));viewIndex=0\n",
+                            "  result=lists.List.withCapacity(len(views));viewIndex=0\n  if profile!=void then profile.viewRecords=[] end if\n")
+    text = replace_boundary(text, "    started=0;if profile!=void then started=window.milliseconds() end if\n",
+                            "    started=0;viewFrameMisses=0;viewTransformMisses=0;viewCentralBytes=0;viewGcPause=0;if profile!=void then started=window.milliseconds();viewFrameMisses=frameCache.misses;viewTransformMisses=frameCache.transformMisses;viewCentralBytes=gc_stat(12);viewGcPause=gc_stat(18) end if\n")
+    text = replace_boundary(text, "    if profile!=void then profile.batch=profile.batch+window.milliseconds()-afterMaterial end if\n",
+                            "    if profile!=void then viewFinishedAt=window.milliseconds();profile.batch=profile.batch+viewFinishedAt-afterMaterial;profile.viewRecords=profile.viewRecords+[[viewIndex,len(view.scene.entities),len(view.scene.polys),expanded.triangleCount,expanded.modelEntities,expanded.spriteEntities,afterExpansion-started,afterMaterial-afterExpansion,viewFinishedAt-afterMaterial,frameCache.misses-viewFrameMisses,frameCache.transformMisses-viewTransformMisses,gc_stat(12)-viewCentralBytes,gc_stat(18)-viewGcPause]] end if\n")
     text = replace_boundary(text, "function fail(message)", CPU_HELPERS + "function fail(message)")
     initialization = """  replayThread=replayCurrentThread();replayCycleBuffer=bytes(8,0)
   replayCpuTotals=array(8,0);replayCpuDeltas=array(8,0);replayPresentTotal=0
@@ -173,6 +188,28 @@ def add_qvm_profile(text: str, loop: str, finish: str, slow: str, profile_frame:
     frame = "    replayProfiled=replayQvmProfileFrame(frames,elapsedFrameMs,replayProfileMinimum)\n"
     text = replace_boundary(text, slow, threshold + frame + slow)
     return replace_boundary(text, finish, finish + "  replayProfiled=replayQvmProfileFrame(-1,0,0)\n")
+
+
+def generate_worker_profile(out: Path, source: Path) -> Path:
+    """Profile the game VM on its actual worker thread in diagnostic builds."""
+    text = source.read_text(encoding="utf-8")
+    text = replace_boundary(text, "import mq3.server.game_vm as gameVm\n",
+                            'import mq3.server.game_vm as gameVm\nimport mq3.platform.playable_window as window\n'
+                            'extern function replayQvmProfileFrame(frame as i32,workMs as i32,minimumWorkMs as i32) '
+                            'from "miniquake3_qvm.dll" symbol "mq3_qvm_profile_frame" returns i32\n')
+    text = replace_boundary(text, "  runBots\nend struct\n", "  runBots\n  profileFrame\nend struct\n")
+    text = replace_boundary(text, "function run(task)\n  state=task.state\n",
+                            "function run(task)\n  replayProfiled=replayQvmProfileFrame(0,0,0);profileStarted=window.milliseconds()\n  state=task.state\n")
+    text = replace_boundary(text, "  return Result(simulationTime,task.ticks,snapshotNumber,snapshotServerTime)\n",
+                            "  replayProfiled=replayQvmProfileFrame(task.profileFrame,window.milliseconds()-profileStarted,12)\n"
+                            "  return Result(simulationTime,task.ticks,snapshotNumber,snapshotServerTime)\n")
+    text = replace_boundary(text, "function submit(worker,state,hostTime,simulationTime,ticks,hasUsercmd,runBots)\n",
+                            "function submit(worker,state,hostTime,simulationTime,ticks,hasUsercmd,runBots,profileFrame)\n")
+    text = replace_boundary(text, "Task(state,hostTime,simulationTime,ticks,hasUsercmd,runBots)",
+                            "Task(state,hostTime,simulationTime,ticks,hasUsercmd,runBots,profileFrame)")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    return out
 
 
 def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_frame: int,
@@ -225,6 +262,9 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
         text = add_cpu_profile(text, loop, finish, slow, profile_min_ms)
     if trace_qvm:
         text = add_qvm_profile(text, loop, finish, slow, profile_frame, profile_min_ms)
+        text = replace_boundary(text,
+                                "localServerWorker.submit(serverWorker,state,serverTime,simulationTime,steps,created!=void,not paused)",
+                                "localServerWorker.submit(serverWorker,state,serverTime,simulationTime,steps,created!=void,not paused,frames+1)")
     target = out / "modules/mq3/tests/controls_render_app.ml"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8", newline="\n")
@@ -294,9 +334,20 @@ def main() -> None:
         out /= args.label
     out.mkdir(parents=True, exist_ok=True)
     source_root = args.source_root.resolve()
+    stale_worker_overlay = out / "modules/mq3/client/local_server_worker.ml"
+    stale_worker_overlay.unlink(missing_ok=True)
+    if args.qvm_profile:
+        # The compiler rejects duplicate package paths across -I roots. Keep
+        # the worker instrumentation in a complete, isolated source copy.
+        profiled_root = out / (args.label or "qvm_profile") / "profile_src"
+        shutil.copytree(source_root, profiled_root, dirs_exist_ok=True)
+        source_root = profiled_root.resolve()
+        generate_worker_profile(source_root / "mq3/client/local_server_worker.ml",
+                                source_root / "mq3/client/local_server_worker.ml")
     app = source_root / "mq3/client/qvm_preview_app.ml"
     generated = generate(out, app, args.cpu_profile, args.qvm_profile, args.profile_frame,
                          args.profile_min_ms, args.gc_frame_step)
+    worker_profile = source_root / "mq3/client/local_server_worker.ml"
     app_hash = sha(app)
     qvms = ROOT / "build/reference/qvms"
     if not all((qvms / name).is_file() for name in ("ui.qvm", "qagame.qvm", "cgame.qvm")):
@@ -330,6 +381,7 @@ def main() -> None:
                                      for path in source_root.rglob("*.ml")}
                 inputs["sources"][entry.relative_to(ROOT).as_posix()] = sha(entry)
             inputs["generated_app"] = sha(generated)
+            inputs["generated_worker_profile"] = sha(worker_profile) if args.qvm_profile else None
             inputs["replay_generator"] = sha(Path(__file__))
             inputs["library_root"] = str(library_root)
             inputs["extra_include"] = (out / "modules").relative_to(ROOT).as_posix()

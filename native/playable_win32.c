@@ -3766,7 +3766,9 @@ PLAYABLE_API void playable_window_present(void) {
     if (hardwareRenderer) {
         hardwareCapture();
         if (hardwareProfile.enabled) {
-            LONGLONG swapStarted=hardwareProfileCounter();
+            LONGLONG swapStarted;
+            hardwareProfileGpuEnd();
+            swapStarted=hardwareProfileCounter();
             SwapBuffers(windowDC);
             hardwareProfilePresent(swapStarted,hardwareProfileCounter());
         } else SwapBuffers(windowDC);
