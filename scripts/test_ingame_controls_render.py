@@ -175,7 +175,8 @@ def add_qvm_profile(text: str, loop: str, finish: str, slow: str, profile_frame:
     return replace_boundary(text, finish, finish + "  replayProfiled=replayQvmProfileFrame(-1,0,0)\n")
 
 
-def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_frame: int, profile_min_ms: int = 50) -> Path:
+def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_frame: int,
+             profile_min_ms: int = 50, gc_frame_step: bool = False) -> Path:
     source = app.read_text(encoding="utf-8")
     video = "  if mode==void then mode=desktopVideo.open(state.context.cvars) end if"
     override = '''  replayWidth=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_width")
@@ -193,6 +194,12 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
         raise RuntimeError("Productive input/present boundaries changed; review replay insertion")
     text = source.replace("package mq3.client.qvm_preview_app", "package mq3.tests.controls_render_app")
     text = text.replace(before, REPLAY_INPUT + before).replace(after, after + REPLAY_PRESENT)
+    if gc_frame_step:
+        gc_frame = '''    window.present()
+    if replayGcBudget>=0 then replayGcPaced=gc_frame_step(replayGcBudget);if not replayGcPaced then return fail("frame-paced GC unavailable") end if end if
+    renderMs=renderMs+window.milliseconds()-afterBatch;frames=frames+1
+'''
+        text = replace_boundary(text, after, gc_frame)
     batch_done = "    afterBatch=window.milliseconds();textureUploadMs=textureUploadMs+afterBatch-afterSoundApply;batchMs=batchMs+afterBatch-afterGeometry\n"
     text = replace_boundary(text, batch_done, batch_done + "    replayRenderedSnapshotTime=state.context.latestSnapshot.serverTime\n")
     slow = "    if elapsedFrameMs>maximumFrameMs then maximumFrameMs=elapsedFrameMs end if\n"
@@ -202,9 +209,15 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
     loop = "  while not window.shouldClose() and not quitRequested and (maxFrames<0 or frames<maxFrames)\n"
     assert text.count(loop) == 1
     text = text.replace(loop, "  replayPausedTime=-1;replayPositionChanges=0;replayCameraChanges=0;replayInterpolatedFrames=0;replayLagMinimum=999999;replayLagMaximum=-999999;replayLastCamera=void;replayAttackCommands=0;replayAmmoDecreases=0;replayLastPosition=state.context.latestSnapshot.playerState.origin;replayLastAmmo=state.context.latestSnapshot.playerState.ammo[2]\n" + loop)
+    if gc_frame_step:
+        text = replace_boundary(text, loop, '  replayGcBudget=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_gc_budget_us")\n' + loop)
     finish = "  loopElapsedMs=frameTiming.elapsed(realStart,window.milliseconds())\n"
     assert text.count(finish) == 1
     text = text.replace(finish, '  print "REPLAY movement positions="+str(replayPositionChanges)+" attacks="+str(replayAttackCommands)+" ammoDecreases="+str(replayAmmoDecreases)+" cameraChanges="+str(replayCameraChanges)+" interpolationFrames="+str(replayInterpolatedFrames)+" lagMin="+str(replayLagMinimum)+" lagMax="+str(replayLagMaximum)+" bots="+str(state.context.botAllocations)+" routeBuilds="+str(state.context.aasRouteCache.weightedBuilds)+" routeFallbacks="+str(state.context.aasRouteCache.weightedFallbacks)\n' + finish)
+    if gc_frame_step:
+        text = replace_boundary(text, finish, '  if replayGcBudget>=0 then replayGcPaced=gc_frame_step(0) end if\n' + finish)
+    gc_stats = '    if frames==16 or frames%500==0 then print "REPLAY_GC frame="+str(frames)+" started="+str(gc_stat(0))+" completed="+str(gc_stat(16))+" phase="+str(gc_stat(17))+" pause_ticks="+str(gc_stat(18))+" max_pause_ticks="+str(gc_stat(19))+" heap_used="+str(heap_bytes_used())+" heap_committed="+str(heap_bytes_committed()) end if\n'
+    text = replace_boundary(text, REPLAY_PRESENT, REPLAY_PRESENT + gc_stats)
     step = "    serverTime=hostTime;if not wasPaused then serverTime=serverTime+frameMsec end if\n"
     text = replace_boundary(text, loop, '  replayFixedStep=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_fixed_step")\n' + loop)
     text = replace_boundary(text, step, "    if replayFixedStep>0 then frameMsec=replayFixedStep end if\n" + step)
@@ -239,6 +252,12 @@ def main() -> None:
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--max-work-ms", type=float, help="Optional latency acceptance for a moving replay")
     parser.add_argument("--published-compiler", action="store_true", help="Use the verified published compiler package")
+    parser.add_argument("--compiler-root", type=Path,
+                        help="Use an unpacked compiler package root with mlc.exe and std/")
+    parser.add_argument("--gc-frame-step", action="store_true",
+                        help="Insert the optional gc_frame_step call after present (requires MiniLang 1.3.15+)")
+    parser.add_argument("--gc-frame-budget-us", type=int, default=-1,
+                        help="Runtime collector grant per frame; -1 skips the call")
     parser.add_argument("--fixed-step-ms", type=int, default=0,
                         help="Use a fixed simulation step for reproducible movement/combat")
     parser.add_argument("--cpu-profile", action="store_true",
@@ -262,6 +281,12 @@ def main() -> None:
         parser.error("--profile-min-ms must be positive")
     if args.profile_frame and (not args.qvm_profile or not 1 <= args.profile_frame <= args.frames):
         parser.error("--profile-frame requires --qvm-profile and a frame within the replay")
+    if args.gc_frame_budget_us < -1 or args.gc_frame_budget_us > 1000000:
+        parser.error("--gc-frame-budget-us must be between -1 and 1000000")
+    if args.gc_frame_budget_us >= 0 and not args.gc_frame_step:
+        parser.error("--gc-frame-budget-us requires --gc-frame-step")
+    if args.gc_frame_step and not args.compiler_root:
+        parser.error("--gc-frame-step requires an explicit 1.3.15+ compiler root")
     if args.frames < 20:
         raise RuntimeError("Replay needs at least 20 frames")
     out = ROOT / "build/reference/controls_render_replay"
@@ -270,7 +295,8 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     source_root = args.source_root.resolve()
     app = source_root / "mq3/client/qvm_preview_app.ml"
-    generated = generate(out, app, args.cpu_profile, args.qvm_profile, args.profile_frame, args.profile_min_ms)
+    generated = generate(out, app, args.cpu_profile, args.qvm_profile, args.profile_frame,
+                         args.profile_min_ms, args.gc_frame_step)
     app_hash = sha(app)
     qvms = ROOT / "build/reference/qvms"
     if not all((qvms / name).is_file() for name in ("ui.qvm", "qagame.qvm", "cgame.qvm")):
@@ -279,7 +305,7 @@ def main() -> None:
     if not args.native_dir:
         with native_build_lock(native_dir):
             build_native(native_dir, msvc_env("x64"))
-    published_compiler = args.published_compiler or os.environ.get("MQ3_BUILD_TOOLCHAIN") == "release"
+    published_compiler = args.published_compiler or args.compiler_root is not None or os.environ.get("MQ3_BUILD_TOOLCHAIN") == "release"
     runtime_flags = PLAYABLE_RUNTIME_FLAGS if published_compiler else TEST_RUNTIME_FLAGS
     exe = native_dir / ("controls_render_replay" + ("_" + args.label if args.label else "") + ".exe")
     stamp = exe.with_suffix(".inputs.json")
@@ -287,7 +313,13 @@ def main() -> None:
     with compiler_lock, build_file_lock(exe.with_suffix(".build.lock")):
         library_root = ROOT / "artifacts/toolchain"
         compiler = library_root / "build/mlc_win64.exe"
-        if published_compiler:
+        if args.compiler_root:
+            library_root = args.compiler_root.resolve()
+            compilers = [path for path in library_root.iterdir() if path.name in ("mlc.exe", "mlc_win64.exe")]
+            if len(compilers) != 1 or not (library_root / "std/fs.ml").is_file():
+                raise RuntimeError("Compiler root must contain exactly one compiler and std/fs.ml")
+            compiler = compilers[0]
+        elif published_compiler:
             compiler, library_root = prepare_compiler()
 
         def build_inputs():
@@ -325,7 +357,7 @@ def main() -> None:
         env["MQ3_QVM_PROFILE"] = "frame"
         env["MQ3_QVM_PROFILE_FILE"] = str(qvm_path)
     with log_path.open("w", encoding="utf-8") as trace:
-        result = subprocess.run([str(exe), str(archive), str(qvms), args.mode, str(args.frames), args.map, str(int(args.singleplayer)), str(args.fixed_step_ms), str(args.bots), str(args.width), str(args.height)],
+        result = subprocess.run([str(exe), str(archive), str(qvms), args.mode, str(args.frames), args.map, str(int(args.singleplayer)), str(args.fixed_step_ms), str(args.bots), str(args.width), str(args.height), str(args.gc_frame_budget_us)],
                                 cwd=native_dir, env=env, stdout=trace, stderr=subprocess.STDOUT, timeout=900)
     log = log_path.read_text(encoding="utf-8", errors="replace")
     passed = (result.returncode == 0 and "REPLAY presented frame=16" in log and
@@ -355,6 +387,7 @@ def main() -> None:
         passed = passed and movement is not None and all(int(value) > 0 for value in movement.groups()[:2]) and (args.map == "q3dm4" or int(movement.group(3)) > 0)
     report = {"passed": passed, "mode": args.mode, "map": args.map, "singleplayer": args.singleplayer, "bots": args.bots, "width": args.width, "height": args.height, "frames": args.frames,
               "fixed_step_ms": args.fixed_step_ms, "cpu_profile": args.cpu_profile,
+              "gc_frame_step": args.gc_frame_step, "gc_frame_budget_us": args.gc_frame_budget_us,
               "qvm_profile": args.qvm_profile, "profile_frame": args.profile_frame, "profile_min_ms": args.profile_min_ms,
               "qvm_log_sha256": sha(qvm_path) if args.qvm_profile and qvm_path.is_file() else None,
               "frame_timing": metrics, "main_thread_cycles": {key: float(value) for key, value in cpu_means.items() if key != "present_wall_ms"},
