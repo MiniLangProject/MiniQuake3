@@ -18,6 +18,14 @@ The productive replay check is `python scripts/test_ingame_controls_render.py
 --map q3dm4 --bots 3 --frames 600`. It measures the snapshot visible to Cgame
 at render preparation, before the worker publishes the next one.
 
+Item-goal selection uses the AAS map's precomputed incoming-to-outgoing
+within-area travel times during its one-source route search. Each reachability
+stores its index in the destination area's incoming list, so the lookup keeps
+the original travel cost and route ordering. A missing, mismatched or truncated
+table uses the original distance calculation. The Q3DM4 Retail parity probe is
+`tests/aas_static_item_route_retail_probe.ml`; the table contracts also compare
+both search paths on a small graph.
+
 `src/mq3/game/bot_ai_frame.ml` ports the Baseq3 `ai_main.c` frame boundary:
 
 - `BotAI_GetClientState`, `BotAI_GetEntityState` and `BotAI_GetSnapshotEntity`

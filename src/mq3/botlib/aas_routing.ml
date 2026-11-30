@@ -306,7 +306,7 @@ function areaRouteToGoalArea(router,areaNum,origin,goalAreaNum,travelFlags)
   if origin!=void and len(origin)!=3 then return noRoute end if
   if areaNum==goalAreaNum then return Route(1,0) end if
   if (router.settings[areaNum].contents&AREACONTENTS_DONOTENTER)!=0 or (router.settings[goalAreaNum].contents&AREACONTENTS_DONOTENTER)!=0 then travelFlags=travelFlags|TFL_DONOTENTER end if
-  return searchFromArea(router,areaNum,origin,goalAreaNum,travelFlags,void)
+  return searchFromArea(router,areaNum,origin,goalAreaNum,travelFlags,void,void)
 end function
 
 /// Apply `mq3.botlib.aas_runtime.validArea` and `mq3.botlib.aas_routing.searchFromArea` while evaluating `travelTimesFromArea`. Return paths include `times`.
@@ -317,7 +317,23 @@ end function
 function travelTimesFromArea(router,areaNum,origin,travelFlags)
   if router==void or not rt.validArea(router.runtime,areaNum) or (origin!=void and len(origin)!=3) then return void end if
   times=array(len(router.settings),0);times[areaNum]=1
-  searchFromArea(router,areaNum,origin,0,travelFlags,times)
+  searchFromArea(router,areaNum,origin,0,travelFlags,times,void)
+  return times
+end function
+
+/// Compute one-source item travel times using the map's precomputed within-area
+/// distances when all incoming reachabilities are represented.
+/// @param router AAS routing state.
+/// @param areaNum Starting AAS area.
+/// @param origin Starting position.
+/// @param travelFlags Permitted travel modes and area restrictions.
+/// @param tables Static reverse-reachability and within-area travel tables.
+function travelTimesFromAreaWithTables(router,areaNum,origin,travelFlags,tables)
+  if router==void then return void end if
+  if tables==void or tables.router!=router or tables.truncatedSources!=0 or len(tables.reachOffsets)!=len(router.reaches) or len(tables.areaTravelTimes)!=len(router.settings) then return travelTimesFromArea(router,areaNum,origin,travelFlags) end if
+  if not rt.validArea(router.runtime,areaNum) or (origin!=void and len(origin)!=3) then return void end if
+  times=array(len(router.settings),0);times[areaNum]=1
+  searchFromArea(router,areaNum,origin,0,travelFlags,times,tables)
   return times
 end function
 
@@ -330,7 +346,8 @@ end function
 /// @param goalAreaNum Destination AAS area number.
 /// @param travelFlags Bit mask of permitted AAS travel modes and area restrictions.
 /// @param times Array or byte sequence accessed at `currentArea`. Entries are written in place.
-function searchFromArea(router,areaNum,origin,goalAreaNum,travelFlags,times)
+/// @param tables Optional complete map table for repeated within-area distances.
+function searchFromArea(router,areaNum,origin,goalAreaNum,travelFlags,times,tables)
   reachCount=len(router.reaches);distances=array(reachCount,0);heap=heapCreate(reachCount);source=router.settings[areaNum]
   if source.numReachableAreas>0 then for reachNum=source.firstReachableArea to source.firstReachableArea+source.numReachableAreas-1
     reach=router.reaches[reachNum]
@@ -346,10 +363,14 @@ function searchFromArea(router,areaNum,origin,goalAreaNum,travelFlags,times)
       if currentArea==goalAreaNum then return Route(cost,firstReach) end if
       if times!=void and times[currentArea]==0 then times[currentArea]=cost end if
       settings=router.settings[currentArea]
+      incomingOffset=-1;if tables!=void then incomingOffset=tables.reachOffsets[reachNum] end if
       if settings.numReachableAreas>0 then for nextNum=settings.firstReachableArea to settings.firstReachableArea+settings.numReachableAreas-1
         outgoing=router.reaches[nextNum]
         if edgeAllowed(router,outgoing,travelFlags) then
-          nextCost=cost+areaTravelTime(router,currentArea,incoming.finish,outgoing.start)+outgoing.travelTime
+          distance=0
+          if incomingOffset>=0 then distance=tables.areaTravelTimes[currentArea][nextNum-settings.firstReachableArea][incomingOffset]
+          else distance=areaTravelTime(router,currentArea,incoming.finish,outgoing.start) end if
+          nextCost=cost+distance+outgoing.travelTime
           if distances[nextNum]==0 or nextCost<distances[nextNum] then distances[nextNum]=nextCost;heapPut(heap,nextNum,nextCost,firstReach) end if
         end if
       end for end if

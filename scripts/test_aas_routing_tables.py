@@ -18,7 +18,7 @@ def main():
     run(['cl','/nologo','/O2','/MT','/W4',ROOT/'tests/reference/aas_routing_tables_oracle.c',f'/Fe:{native}','/link','/Brepro'],out,msvc_env('x64'),out/'oracle-build.log');oracle=run([native],out).strip();expected='PASS: 4 native Baseq3 reverse/portal-table scenarios / 6 exact observations'
     if oracle!=expected:raise RuntimeError(oracle)
     contracts=run([build('tests/aas_routing_tables_contracts.ml','aas_routing_tables_contracts.exe'),fixture_path],ROOT).strip()
-    if contracts!='PASS: 8 AAS reverse/portal table contracts':raise RuntimeError(contracts)
+    if contracts!='PASS: 11 AAS reverse/portal table contracts':raise RuntimeError(contracts)
     print(oracle);print(contracts)
     if args.pak:
       retail=run([build('tests/aas_routing_tables_retail_probe.ml','aas_routing_tables_retail_probe.exe'),args.pak],ROOT).strip()

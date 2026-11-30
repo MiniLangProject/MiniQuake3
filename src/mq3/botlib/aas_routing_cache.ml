@@ -631,10 +631,10 @@ function itemQueryTravelTime(query,goal)
   // BotChooseLTGItem invocation, search the graph once in the forward direction.
   if lru.touch(cache.destinationLru,tableKey(0,goal,flags))>=0 then return weightedRoute(cache,area,query.origin,goal,flags,true).travelTime end if
   if flags==query.flags then
-    if query.times==void then query.times=routing.travelTimesFromArea(cache.router,area,query.origin,flags) end if
+    if query.times==void then query.times=routing.travelTimesFromAreaWithTables(cache.router,area,query.origin,flags,cache.staticTables) end if
     if query.times!=void then return query.times[goal] end if
   else
-    if query.enterTimes==void then query.enterTimes=routing.travelTimesFromArea(cache.router,area,query.origin,flags) end if
+    if query.enterTimes==void then query.enterTimes=routing.travelTimesFromAreaWithTables(cache.router,area,query.origin,flags,cache.staticTables) end if
     if query.enterTimes!=void then return query.enterTimes[goal] end if
   end if
   return 0

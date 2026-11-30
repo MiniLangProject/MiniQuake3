@@ -32,17 +32,20 @@ struct Tables
   truncatedSources
   /// Source-area numbers associated with stored reachability records.
   reachSources
+  /// Index of each reachability in its destination area's incoming list.
+  reachOffsets
 end struct
 
 /// Create a `mq3.botlib.aas_routing_tables.Tables` record, initializing `router` from `router`.
 /// @param router Initial value stored in `mq3.botlib.aas_routing_tables.Tables.router`.
-function empty(router) return Tables(router,[],[],[],0,0,[]) end function
-/// Build the `mq3.botlib.aas_routing_tables.Tables` result for `create`. Return paths include `Tables(router,reversed,areaTimes,portalMax,total,truncated,reachSources)`.
+function empty(router) return Tables(router,[],[],[],0,0,[],[]) end function
+/// Build the `mq3.botlib.aas_routing_tables.Tables` result for `create`. Return paths include `Tables(router,reversed,areaTimes,portalMax,total,truncated,reachSources,reachOffsets)`.
 /// @param router AAS routing state; accesses `runtime`, `settings` and `reaches`.
 function create(router)
   if router==void or router.runtime==void or not router.runtime.initialized then return empty(router) end if
   areaCount=len(router.settings);reversed=array(areaCount,void);total=0;truncated=0
   reachSources=array(len(router.reaches),0)
+  reachOffsets=array(len(router.reaches),-1)
   counts=array(areaCount,0)
   if areaCount>1 then for areaNum=1 to areaCount-1 settings=router.settings[areaNum];count=settings.numReachableAreas;if count>MAX_AREA_REACHABILITIES then truncated=truncated+1 end if;if count>MAX_AREA_REACHABILITIES then count=MAX_AREA_REACHABILITIES end if
     if count>0 then for offset=0 to count-1 linkNum=settings.firstReachableArea+offset;reach=router.reaches[linkNum];counts[reach.areaNum]=counts[reach.areaNum]+1;reachSources[linkNum]=areaNum;total=total+1 end for end if
@@ -55,6 +58,7 @@ function create(router)
       linkNum=settings.firstReachableArea+offset
       destination=router.reaches[linkNum].areaNum;counts[destination]=counts[destination]-1
       reversed[destination][counts[destination]]=ReverseLink(areaNum,linkNum)
+      reachOffsets[linkNum]=counts[destination]
     end for end if
   end for end if
   areaTimes=array(areaCount,void)
@@ -72,7 +76,7 @@ function create(router)
   if portalCount>0 then for portalNum=0 to portalCount-1 portal=aas.portal(router.runtime.map,portalNum);if portal is error then continue end if;areaNum=portal.areaNum;maximum=0
     if areaNum>=0 and areaNum<areaCount then for each row in areaTimes[areaNum] if len(row)>0 then for each value in row if value>maximum then maximum=value end if end for end if end for end if;portalMax[portalNum]=maximum
   end for end if
-  return Tables(router,reversed,areaTimes,portalMax,total,truncated,reachSources)
+  return Tables(router,reversed,areaTimes,portalMax,total,truncated,reachSources,reachOffsets)
 end function
 /// Read the reversed reachability list for an area, returning an empty list for invalid table access.
 /// @param tables Tables record; accesses `reversed`.
