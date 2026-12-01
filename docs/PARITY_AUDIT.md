@@ -282,6 +282,14 @@ den Film wie im Original überspringen. Der Retail-Integrationstest prüft
 Befehl, Film-Frames und den Folgebefehl; der sichtbare Windows-Filmtest
 prüft die produktive Wiedergabe.
 
+Der Desktop-Tier-Film zeichnet seine dekodierten RoQ-Frames jetzt als Textur
+im OpenGL- beziehungsweise Software-Backbuffer des Hauptfensters und zeigt
+sie mit demselben `present`-Aufruf wie Menü und Spiel. Der vorherige GDI-Blit
+in ein separates Kindfenster konnte bei exklusivem Vollbild unsichtbar bleiben,
+obwohl der Ton weiterlief und `StretchDIBits` Erfolg meldete. Der Film-Smoke
+zählt nun Pixel aus dem präsentierten Frontbuffer statt aus den dekodierten
+Quelldaten; die Textur wird beim Filmende und bei Fehlern freigegeben.
+
 ## Vollständige Retail-Arenenliste und Botliste, 21. November 2026
 
 Ein neuer Windows-QVM-Smoke-Test startet alle 30 Arenen aus der Retail-Datei

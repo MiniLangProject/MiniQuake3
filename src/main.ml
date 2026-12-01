@@ -138,11 +138,14 @@ end function
 /// An argument-free launch looks beside the executable and on optical media for retail PK3s and displays a dialog if none can be opened.
 /// @param args Command-line arguments excluding the executable; an empty list starts the retail menu.
 function main(args)
-  if len(args)==3 and args[0]=="--cinematic-smoke" then
+  if len(args)==3 and (args[0]=="--cinematic-smoke" or args[0]=="--cinematic-smoke-fullscreen") then
     archive=try(pk3.open(args[1]));if archive is error then return archive end if
     session=desktopSession.create("");session.target=args[2];session.cinematicNext="levelselect"
-    opened=try(playableWindow.open(1280,720));if opened is error then return opened end if
-    played=try(qvmMenuApp.runCinematic(archive,session,true));playableWindow.shutdown()
+    opened=void
+    if args[0]=="--cinematic-smoke-fullscreen" then opened=playableWindow.openConfigured(1280,720,"opengl32.dll",32,24,8,false,true,0,1)
+    else opened=playableWindow.open(1280,720) end if
+    if opened is error then return opened end if
+    played=qvmMenuApp.runCinematic(archive,session,true);playableWindow.shutdown()
     if played is error then return played end if
     if session.action!="levelselect" or played<100 then return error(7688,"Retail cinematic did not render and return to level selection: action="+session.action+" pixels="+str(played)) end if
     print "PASS: Retail cinematic rendered and returned to level selection";return 0

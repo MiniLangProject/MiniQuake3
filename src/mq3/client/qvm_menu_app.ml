@@ -19,6 +19,7 @@ import mq3.format.bsp as bsp
 import mq3.renderer.qvm_2d_batch as qvm2d
 import mq3.renderer.shader_index as shaderIndex
 import mq3.renderer.playable_materials as materials
+import mq3.platform.playable_multitexture as multitexture
 import mq3.audio.qvm_sound_assets as qvmSoundAssets
 import mq3.audio.qvm_playback as qvmPlayback
 import mq3.platform.playable_window as window
@@ -36,6 +37,8 @@ const SOURCE_HEIGHT=720
 const FIRST_TEXTURE_SLOT=1
 /// Capacity limit for the texture slots collection or bounded storage used by this client module.
 const MAX_TEXTURE_SLOTS=300
+/// Reserved video texture outside the disconnected UI's image slots.
+const SYSTEM_CINEMATIC_TEXTURE_SLOT=4055
 
 /// Creates the QVM menu app error `7688` with diagnostic text `"QVM menu: "+message`.
 /// @param message Argument 2 of `error`; passed as `"QVM menu: "+message`.
@@ -139,24 +142,27 @@ end function
 // system RoQ ends, CL_HandleCinEnd queues the saved nextmap command.
 /// @param archive Opened game archive supplying maps, models, textures or other assets.
 /// @param session Desktop session containing the requested clip and its post-playback action.
-/// @param measurePixels Verify complete playback and count visible pixels in the renderer smoke test.
+/// @param measurePixels Verify complete playback and count pixels read from the presented front buffer.
 function runCinematic(archive,session,measurePixels)
-  movie=try(cinematics.create(archive));if movie is error then return movie end if
+  movie=cinematics.create(archive);if movie is error then return movie end if
   name=strings.toLowerAscii(session.target)
   bits=cinematics.CIN_SYSTEM
   if name=="end.roq" or name=="demoend.roq" then bits=bits|cinematics.CIN_HOLD end if
   startedAt=window.milliseconds()
-  handle=try(cinematics.play(movie,session.target,0,0,640,480,bits,startedAt))
+  handle=cinematics.play(movie,session.target,0,0,640,480,bits,startedAt)
   if handle is error then cinematics.closeAll(movie);return handle end if
   if handle<0 then cinematics.closeAll(movie);desktopSession.finishCinematic(session);return 0 end if
-  catalog=try(qvmSoundAssets.load(archive,[],[]));if catalog is error then cinematics.closeAll(movie);return catalog end if
-  audio=try(qvmPlayback.create(catalog,22050,qvmSoundAssets.CHUNK_FRAMES));if audio is error then cinematics.closeAll(movie);return audio end if
+  catalog=qvmSoundAssets.load(archive,[],[]);if catalog is error then cinematics.closeAll(movie);return catalog end if
+  audio=qvmPlayback.create(catalog,22050,qvmSoundAssets.CHUNK_FRAMES);if audio is error then cinematics.closeAll(movie);return audio end if
   soundReady=not (audioOutput.init(22050) is error)
   window.setTitle("MiniQuake3 | "+session.target)
   window.inputClear();window.inputEvents(256);brightest=0;presentedFrames=0;failure=void
+  width=session.videoWidth;height=session.videoHeight;depth=0.001
+  videoA=gameApp.ScreenPoint(0,0,depth);videoB=gameApp.ScreenPoint(width,0,depth)
+  videoC=gameApp.ScreenPoint(width,height,depth);videoD=gameApp.ScreenPoint(0,height,depth)
   while not window.shouldClose()
     frameAt=window.milliseconds();window.poll()
-    events=try(window.inputEvents(256));if events is error then failure=events;break end if
+    events=window.inputEvents(256);if events is error then failure=events;break end if
     skip=false;for each event in events if event.type==window.INPUT_KEY and event.value2!=0 then skip=true;break end if end for
     if skip and (not measurePixels or (bits&cinematics.CIN_HOLD)!=0) then break end if
     status=cinematics.run(movie,handle,frameAt)
@@ -167,11 +173,23 @@ function runCinematic(archive,session,measurePixels)
     cinematics.discardDraws(movie)
     if draw!=void and draw.dirty then
       image=draw.frame
-      lit=window.presentCinematic(image.pixels,image.width,image.height,measurePixels)
-      if lit<0 then failure=fail("could not display cinematic frame");break end if
+      if not window.uploadTextureNoMip(SYSTEM_CINEMATIC_TEXTURE_SLOT,image.pixels,image.width,image.height) then failure=fail("could not upload cinematic frame");break end if
+      // Draw the decoded frame through the same backbuffer/SwapBuffers path as
+      // the menu and game. A separate GDI child surface is hidden by some
+      // exclusive-fullscreen OpenGL drivers even when StretchDIBits succeeds.
+      window.beginFrame(0,0,0)
+      raster=multitexture.setState(multitexture.BLEND_OPAQUE,false,false);if raster is error then failure=raster;break end if
+      raster=multitexture.setTextureClamp(true);if raster is error then failure=raster;break end if
+      window.drawTriangle(SYSTEM_CINEMATIC_TEXTURE_SLOT,videoA,[0.0,0.0],1.0,videoB,[1.0,0.0],1.0,videoC,[1.0,1.0],1.0,255,255,255)
+      window.drawTriangle(SYSTEM_CINEMATIC_TEXTURE_SLOT,videoC,[1.0,1.0],1.0,videoD,[0.0,1.0],1.0,videoA,[0.0,0.0],1.0,255,255,255)
+      raster=multitexture.setTextureClamp(false);if raster is error then failure=raster;break end if
+      raster=multitexture.setState(multitexture.BLEND_OPAQUE,false,true);if raster is error then failure=raster;break end if
+      window.present()
       if measurePixels then
         presentedFrames=presentedFrames+1
-        if lit>brightest then brightest=lit end if
+        // A single visible front-buffer sample proves presentation without
+        // forcing a full GPU readback on every frame of the Retail movie.
+        if brightest<=100 then lit=window.presentedNonBlack();if lit>brightest then brightest=lit end if end if
       end if
     end if
     chunks=cinematics.takeAudio(movie,handle)
@@ -179,15 +197,15 @@ function runCinematic(archive,session,measurePixels)
       for each chunk in chunks queued=qvmPlayback.queueRaw(audio,chunk,1.0);if queued is error then failure=queued;break end if end for
       if failure is error then break end if
       submitted=0;while submitted<3 and audioOutput.canSubmit()
-        rendered=try(qvmPlayback.renderFast(audio));if rendered is error then failure=rendered;break end if
-        accepted=try(audioOutput.submit(rendered.samples));if accepted is error then failure=accepted;break end if;if not accepted then break end if;submitted=submitted+1
+        rendered=qvmPlayback.renderFast(audio);if rendered is error then failure=rendered;break end if
+        accepted=audioOutput.submit(rendered.samples);if accepted is error then failure=accepted;break end if;if not accepted then break end if;submitted=submitted+1
       end while
       if failure is error then break end if
     end if
     sleepMs=frameTiming.remaining(frameAt,window.milliseconds(),4);if sleepMs>0 then time.sleep(sleepMs) end if
   end while
   clip=movie.handles[handle];decodedFrames=clip.decoder.frameCount;expectedFrames=clip.movie.videoFrames
-  audioOutput.shutdown();cinematics.closeAll(movie);window.endCinematic()
+  audioOutput.shutdown();cinematics.closeAll(movie);window.releaseTexture(SYSTEM_CINEMATIC_TEXTURE_SLOT);window.endCinematic()
   if failure is error then return failure end if
   if measurePixels and (bits&cinematics.CIN_HOLD)==0 then
     if decodedFrames!=expectedFrames or presentedFrames*10<expectedFrames*9 then
