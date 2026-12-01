@@ -209,6 +209,16 @@ GC_LOCK_REPORT = """  print "GC_LOCK_FREQUENCY qpc_hz="+str(replayLockStats[0])
     end for
   end for
 """
+GC_LOCK_PHASE_INIT = GC_LOCK_INIT.replace("array(191,0)", "array(305,0)")
+GC_LOCK_PHASE_CAPTURE = GC_LOCK_CAPTURE.replace("to 190", "to 304")
+GC_LOCK_PHASE_REPORT = (GC_LOCK_REPORT
+    .replace('["tlab_refill","direct_alloc","free_snapshot","bitmap_clear","completion_hold"]',
+             '["tlab_refill","direct_alloc","free_snapshot","bitmap_clear","completion_hold","snapshot_setup","snapshot_protect","snapshot_coalesce"]')
+    .replace("for replayLockCategory=0 to 4", "for replayLockCategory=0 to 7")
+    .replace("replayLockBase=1+replayLockCategory*6",
+             "replayLockBase=1+replayLockCategory*6;if replayLockCategory>=5 then replayLockBase=191+(replayLockCategory-5)*6 end if")
+    .replace("replayLockEvent=31+replayLockCategory*32+replayLockSlot*2",
+             "replayLockEvent=31+replayLockCategory*32+replayLockSlot*2;if replayLockCategory>=5 then replayLockEvent=209+(replayLockCategory-5)*32+replayLockSlot*2 end if"))
 
 
 def replace_boundary(text: str, anchor: str, replacement: str) -> str:
@@ -247,10 +257,11 @@ def add_cpu_profile(text: str, loop: str, finish: str, slow: str, profile_min_ms
     return replace_boundary(text, finish, finish + result)
 
 
-def add_present_profile(text: str, loop: str, finish: str, gc_lock_profile: bool = False) -> str:
+def add_present_profile(text: str, loop: str, finish: str, gc_lock_profile: bool = False,
+                        snapshot_phases: bool = False) -> str:
     """Record QPC intervals at the productive SwapBuffers call without per-frame logging."""
     text = replace_boundary(text, "function fail(message)", PRESENT_HELPERS + "function fail(message)")
-    init = PRESENT_INIT + (GC_LOCK_INIT if gc_lock_profile else "")
+    init = PRESENT_INIT + ((GC_LOCK_PHASE_INIT if snapshot_phases else GC_LOCK_INIT) if gc_lock_profile else "")
     before = PRESENT_BEFORE
     report = PRESENT_REPORT
     if gc_lock_profile:
@@ -272,8 +283,8 @@ def add_present_profile(text: str, loop: str, finish: str, gc_lock_profile: bool
     completed = "audioMs=audioMs+window.milliseconds()-audioStartedAt;elapsedFrameMs=window.milliseconds()-startedAt;totalMs=totalMs+elapsedFrameMs"
     text = replace_boundary(text, completed, completed + ";replayPresentWork[frames-1]=elapsedFrameMs")
     return replace_boundary(text, finish,
-                            finish + (GC_LOCK_CAPTURE if gc_lock_profile else "") + report +
-                            (GC_LOCK_REPORT if gc_lock_profile else ""))
+                            finish + ((GC_LOCK_PHASE_CAPTURE if snapshot_phases else GC_LOCK_CAPTURE) if gc_lock_profile else "") + report +
+                            ((GC_LOCK_PHASE_REPORT if snapshot_phases else GC_LOCK_REPORT) if gc_lock_profile else ""))
 
 
 def add_cache_profile(text: str, loop: str, frame: int) -> str:
@@ -372,7 +383,8 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
              profile_min_ms: int = 50, gc_frame_step: bool = False,
              present_profile: bool = False, swap_override: bool = False,
              no_gc_stats: bool = False, cache_profile_frame: int = 0,
-             worker_profile: bool = False, gc_lock_profile: bool = False) -> Path:
+             worker_profile: bool = False, gc_lock_profile: bool = False,
+             snapshot_phases: bool = False) -> Path:
     source = app.read_text(encoding="utf-8")
     if no_gc_stats and re.search(r"\bgc_stat\s*\(", source):
         raise RuntimeError("--no-gc-stats cannot replace gc_stat calls in the product source")
@@ -438,7 +450,7 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
     if worker_profile:
         text = add_worker_profile(text, finish)
     if present_profile:
-        text = add_present_profile(text, loop, finish, gc_lock_profile)
+        text = add_present_profile(text, loop, finish, gc_lock_profile, snapshot_phases)
     if no_gc_stats:
         # A/B isolation: any gc_stat reference enables compiler-side GC
         # diagnostics, including a full free-bin scan at cycle completion.
@@ -528,7 +540,7 @@ def gc_lock_summary(log: str) -> dict:
         row["duration_ms"] = row["duration_ticks"] * 1000.0 / hz
         row["present"] = frame_for(row["end_qpc"])
         events.append(row)
-    if len(categories) != 5 or len(presents) < 1:
+    if len(categories) not in (5, 8) or len(presents) < 1:
         return {}
     return {"qpc_hz": hz, "categories": categories, "slow_events": events}
 
@@ -560,6 +572,8 @@ def main() -> None:
                         help="Omit all gc_stat calls from replay; gc_stat-derived log fields become zero placeholders")
     parser.add_argument("--gc-lock-profile", action="store_true",
                         help="Opt-in 1.3.18 QPC lock profile without gc_stat; requires --present-profile and --no-gc-stats")
+    parser.add_argument("--gc-snapshot-phases", action="store_true",
+                        help="Read the expanded snapshot phase counters from an experimental compiler")
     parser.add_argument("--gc-limit", choices=("128m", "256m", "384m", "512m"),
                         help="Diagnostic compiler GC limit override (default: published playable setting)")
     parser.add_argument("--present-profile", action="store_true",
@@ -604,6 +618,8 @@ def main() -> None:
     if args.gc_lock_profile and (not args.present_profile or not args.no_gc_stats or
                                  not (args.published_compiler or args.compiler_root)):
         parser.error("--gc-lock-profile requires --present-profile, --no-gc-stats and a published or explicit 1.3.18+ compiler")
+    if args.gc_snapshot_phases and (not args.gc_lock_profile or not args.compiler_root):
+        parser.error("--gc-snapshot-phases requires --gc-lock-profile and an experimental --compiler-root")
     if args.frames < 20:
         raise RuntimeError("Replay needs at least 20 frames")
     out = ROOT / "build/reference/controls_render_replay"
@@ -626,7 +642,7 @@ def main() -> None:
                          args.profile_min_ms, args.gc_frame_step,
                          args.present_profile, args.swap_interval is not None,
                          args.no_gc_stats, args.cache_profile_frame,
-                         args.worker_profile, args.gc_lock_profile)
+                         args.worker_profile, args.gc_lock_profile, args.gc_snapshot_phases)
     worker_profile = source_root / "mq3/client/local_server_worker.ml"
     app_hash = sha(app)
     qvms = ROOT / "build/reference/qvms"
@@ -646,7 +662,7 @@ def main() -> None:
         runtime_flags = (*runtime_flags, "--gc-lock-profile")
     exe = native_dir / ("controls_render_replay" + ("_" + args.label if args.label else "") + ".exe")
     stamp = exe.with_suffix(".inputs.json")
-    compiler_lock = build_file_lock(ROOT / "build/release-build.lock") if published_compiler else nullcontext()
+    compiler_lock = build_file_lock(ROOT / "build/release-build.lock") if published_compiler and not args.compiler_root else nullcontext()
     with compiler_lock, build_file_lock(exe.with_suffix(".build.lock")):
         library_root = ROOT / "artifacts/toolchain"
         compiler = library_root / "build/mlc_win64.exe"
