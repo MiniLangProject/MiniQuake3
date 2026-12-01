@@ -573,7 +573,7 @@ def main() -> None:
     parser.add_argument("--gc-lock-profile", action="store_true",
                         help="Opt-in 1.3.18 QPC lock profile without gc_stat; requires --present-profile and --no-gc-stats")
     parser.add_argument("--gc-snapshot-phases", action="store_true",
-                        help="Read the expanded snapshot phase counters from an experimental compiler")
+                        help="Read the 1.3.19+ snapshot phase counters from a published or explicit compiler")
     parser.add_argument("--gc-limit", choices=("128m", "256m", "384m", "512m"),
                         help="Diagnostic compiler GC limit override (default: published playable setting)")
     parser.add_argument("--present-profile", action="store_true",
@@ -618,8 +618,9 @@ def main() -> None:
     if args.gc_lock_profile and (not args.present_profile or not args.no_gc_stats or
                                  not (args.published_compiler or args.compiler_root)):
         parser.error("--gc-lock-profile requires --present-profile, --no-gc-stats and a published or explicit 1.3.18+ compiler")
-    if args.gc_snapshot_phases and (not args.gc_lock_profile or not args.compiler_root):
-        parser.error("--gc-snapshot-phases requires --gc-lock-profile and an experimental --compiler-root")
+    if args.gc_snapshot_phases and (not args.gc_lock_profile or
+                                    not (args.published_compiler or args.compiler_root)):
+        parser.error("--gc-snapshot-phases requires --gc-lock-profile and a published or explicit 1.3.19+ compiler")
     if args.frames < 20:
         raise RuntimeError("Replay needs at least 20 frames")
     out = ROOT / "build/reference/controls_render_replay"
@@ -736,6 +737,7 @@ def main() -> None:
         passed = passed and presentation.get("count") == args.frames - 1
     if args.gc_lock_profile:
         passed = passed and gc_lock.get("qpc_hz") == presentation.get("qpc_hz")
+        passed = passed and len(gc_lock.get("categories", {})) == (8 if args.gc_snapshot_phases else 5)
     if args.cache_profile_frame:
         passed = (passed and f"CG_CACHE frame={args.cache_profile_frame} " in log
                   and f"CG_MARK frame={args.cache_profile_frame} " in log)

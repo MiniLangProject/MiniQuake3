@@ -20,9 +20,9 @@ from build import (build_file_lock, build_native, native_build_lock,
                    set_pe_windows_subsystem, valid_minilang_cache, valid_qvm_cache)
 from inventory import sha
 
-RELEASE = "1.3.18"
-PACKAGE_SHA256 = "3074d0377b8a8c32c2ec98b1d25adbbea6a535ca1c75bff0745357de03ac3157"
-COMPILER_SHA256 = "59e28bc1f6ba15ef57f55a24b5a7bffa62e6ff5c5edd994ac19e491d036a2c9d"
+RELEASE = "1.3.19"
+PACKAGE_SHA256 = "f688901150b10db5d1c8ce57050b194e0332a099877efc87b232020881a2bf81"
+COMPILER_SHA256 = "cc66e0b3e62d7d3ba30ac81dad3ccac14c02bb91829c46c87ac3f9927b0e49b9"
 TEST_RUNTIME_FLAGS = ("--heap-reserve", "1g", "--heap-commit", "32m", "--gc-limit", "256m")
 # The real-time app collects in the background to avoid multi-second pauses
 # when the game and renderer allocate during combat.

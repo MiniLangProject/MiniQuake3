@@ -63,7 +63,7 @@ complete behavioral parity.
 
 | Area | What has been demonstrated |
 | --- | --- |
-| Windows build | Native EXE, Windows bridge DLLs and the three original QVM modules use the pinned published MiniLang 1.3.18 compiler. |
+| Windows build | Native EXE, Windows bridge DLLs and the three original QVM modules use the pinned published MiniLang 1.3.19 compiler. |
 | Normal startup | Starting `MiniQuake3.exe` without arguments opens the original main menu using data beside the executable. Selecting an arena shows its Retail levelshot, connection status and match rules while the map loads. |
 | Retail game logic | Bot/player and scoreboard contracts have passed on `q3dm0` and `q3dm1`. All 30 Retail arena BSPs complete a 30-frame Windows/QVM smoke test; all 32 named Retail bots pass a 120-frame command probe on `q3dm1`. [Scope and limits](docs/verification/2026-11-21-all-arenas-bots-performance.md) |
 | Graphical execution | The 6,000-frame Retail `q3dm0` combat replay on the RTX 5080 reached 83.6 FPS. The longest frame fell from 107 to 54 ms. [Frame-time and CPU profile](docs/verification/2026-11-21-bot-cgame-frame-profile.md) |
@@ -84,7 +84,8 @@ complete behavioral parity.
 | Four-path Q3DM4 profile | Per-view geometry, worker-thread QVM traps, Cgame traps and optional GPU timer queries now have replay diagnostics. In a 3,200-frame three-bot run, GPU interval P95 was 1.87 ms while many CPU spikes coincided with GC pauses. A larger MD3 cache reduced misses but did not improve end-to-end FPS. [Measurements and limits](docs/verification/2026-11-30-four-path-performance-audit.md) |
 | Cosmetic mark budget and scene reuse | New persistent impact marks can enter the renderer over at most two frames; gameplay, one-shot effects and QVM calls remain immediate. Inline-model triangles and dynamic-light vertices reuse retained records. Q3DM4's known impact frame improved by about 3–4 ms in two candidate replays, while overall P99 remained variable. [Checks and limits](docs/verification/2026-12-01-cosmetic-budget-scene-reuse.md) |
 | Prior compiler 1.3.16 | The verified 1.3.16 package built the playable EXE. Its diagnostic Q3DM4 three-bot replay removed the measured 20.98 ms GC stop window at the known impact frame; overall P99 stayed near 47 ms, so the remaining combat work still needed optimization. [Build and comparison](docs/verification/2026-12-01-compiler-1316-upgrade.md) · [Residual frame-spike audit](docs/verification/2026-12-01-residual-frame-spikes.md) |
-| Release compiler 1.3.18 | The playable EXE now builds with the verified 1.3.18 package. Its opt-in Q3DM4 profile aligns heap-monitor waits with frame spikes: the collector's free-range snapshot held the monitor up to 26.62 ms. [Compiler update and measurements](docs/verification/2026-12-01-minilang-1318-gc-lock-profile.md) |
+| Prior compiler 1.3.18 | The verified 1.3.18 package built the playable EXE. Its opt-in Q3DM4 profile aligned heap-monitor waits with frame spikes: the collector's free-range snapshot held the monitor up to 26.62 ms. [Compiler update and measurements](docs/verification/2026-12-01-minilang-1318-gc-lock-profile.md) |
+| Release compiler 1.3.19 | The playable EXE now builds with the verified 1.3.19 package. In sequential three-bot Q3DM4 replays, P99 present time fell from 50.4 ms with the freshly run 1.3.18 control to 40.5–41.4 ms; intervals at or above 50 ms fell from 32 to 8–9 after startup. [Frame-pacing comparison](docs/verification/2026-12-01-minilang-1319-frame-pacing.md) |
 | Protocol 68 remote client | A separate original dedicated server has accepted the headless MiniLang peer over UDP, including gamestate, snapshots, input acknowledgement and reliable chat. See [network scope and restart acceptance](docs/NETWORK_RUNTIME.md#original-server-acceptance) for the current tests and limits. |
 | Compiler contracts | A complete inventory of 12,618 internal function signatures and an instrumented Retail call profile guide a measured, incremental typing and inlining pass. The current typed hotpaths have isolated A/B and differential evidence; most functions remain dynamic. [First evaluation](docs/verification/2026-11-22-function-contract-evaluation.md) · [Second evaluation](docs/verification/2026-11-22-function-contract-wave2.md) · [Third evaluation](docs/verification/2026-11-22-function-contract-wave3.md) · [Renderer predicates](docs/verification/2026-11-22-function-contract-wave4.md) · [Binary32 hotpaths](docs/verification/2026-11-22-function-contract-wave5.md) |
 | Desktop lifecycle and persistence | The Windows host routes local map, restart, menu and Retail tier-cinematic commands, consumes the post-film `nextmap` command, and saves bindings, archived settings and single-player scores to `baseq3/q3config.cfg`. |
@@ -171,7 +172,7 @@ For an existing checkout, initialize the original-source submodule first:
 git submodule update --init --recursive
 ```
 
-`build_release.py` downloads the **pinned MiniLang 1.3.18 Windows package**,
+`build_release.py` downloads the **pinned MiniLang 1.3.19 Windows package**,
 checks both the package and compiler SHA-256, rebuilds the native bridges, and
 builds the engine and original QVMs. The compiler and standard library are
 isolated under `build/toolchains/`; the historical `artifacts/toolchain/` and
