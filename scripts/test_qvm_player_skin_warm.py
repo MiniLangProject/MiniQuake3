@@ -1,4 +1,4 @@
-"""Check bounded registered-player skin warmup with the original Retail PK3."""
+"""Check registered skin, model, and effect image warmup with Retail data."""
 import argparse
 import subprocess
 import sys
@@ -11,13 +11,13 @@ def main():
     parser.add_argument("--data-root", type=Path, required=True)
     args = parser.parse_args()
     subprocess.run(
-        [sys.executable, ROOT / "scripts/build.py", "--source", "tests/qvm_player_skin_warm_retail_probe.ml", "--output", "qvm_player_skin_warm_retail_probe.exe"],
+        [sys.executable, ROOT / "scripts/build_release.py", "--source", "tests/qvm_player_skin_warm_retail_probe.ml", "--output", "qvm_player_skin_warm_retail_probe.exe"],
         cwd=ROOT,
         check=True,
     )
     pak = args.data_root.resolve() / "baseq3" / "pak0.pk3"
     value = run([ROOT / "build/qvm_player_skin_warm_retail_probe.exe", pak], ROOT / "build", timeout=240).strip()
-    if value != "PASS: 9 QVM skin and server model warm retail contracts":
+    if value != "PASS: 14 QVM skin, model and effect warm retail contracts":
         raise RuntimeError(value)
     print(value)
 

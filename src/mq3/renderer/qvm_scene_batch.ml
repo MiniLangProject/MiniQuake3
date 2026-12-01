@@ -217,6 +217,9 @@ end function
 function prepareMaterials(previous,geometry,catalog,skyFlags)
   if previous!=void then
     if geometry.triangleCount==0 and previous.sourceTriangles==0 then return previous end if
+    // A changed QVM scene triangle count requires a fresh batch. Avoid
+    // rewriting the old native base stream before refresh discovers this.
+    if geometry.triangleCount!=previous.sourceTriangles then return worldBatch.buildMaterials(geometry,catalog,skyFlags) end if
     refreshed=worldBatch.refreshMaterials(previous,geometry,catalog,skyFlags)
     if refreshed is error then return refreshed end if
     if refreshed!=false then return refreshed end if

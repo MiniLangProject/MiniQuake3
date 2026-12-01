@@ -185,6 +185,30 @@ function warmRegisteredPlayerSkins(catalog,archive,assets,kinds)
   end for
   return warmed
 end function
+// CG_RegisterGraphics registers these effects before play, but their stage
+// images can otherwise be decoded on the first combat frame. Warm only names
+// already present in this match's shader registry. Binding still owns runtime
+// materials, sampler state, and texture-slot assignment.
+/// Decodes the stage images of registered smoke, blood and explosion shaders.
+/// @param catalog Catalog whose archive-scoped image cache receives decoded images.
+/// @param archive Opened game archive supplying shader stage images.
+/// @param assets Registered asset names from the current QVM match.
+/// @param kinds Registered asset kinds corresponding to `assets`.
+function warmRegisteredEffectImages(catalog,archive,assets,kinds)
+  if catalog==void or archive==void or assets==void or kinds==void or len(assets)!=len(kinds) then return fail("invalid effect image warmup input") end if
+  seen=maps.HashMap.new();warmed=0
+  for handle=1 to len(assets)
+    kind=kinds[handle-1]
+    if kind!="shader" and kind!="shaderNoMip" then continue end if
+    name=strippedName(assets[handle-1]);key=strings.toLowerAscii(name)
+    if key!="smokepuff" and key!="shotgunsmokepuff" and key!="bloodtrail" and key!="bloodexplosion" and key!="bloodmark" and key!="rocketexplosion" then continue end if
+    if seen.get(key)==true then continue end if
+    seen.set(key,true)
+    ignored=materials.runtimeStagesCached(archive,catalog.scriptIndex,name,0,32768,catalog.imageCache)
+    warmed=warmed+1
+  end for
+  return warmed
+end function
 // CG_RegisterGraphics registers the server's CS_MODELS before play. Decode
 // their MD3 stage images at this point, including alternate LOD surfaces.
 // Texture slots and sampler settings still belong to the first actual binding.

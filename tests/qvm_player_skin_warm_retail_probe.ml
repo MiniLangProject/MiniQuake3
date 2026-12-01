@@ -37,5 +37,18 @@ function main(args)
   before=catalog.imageCache.misses
   ignored=materials.runtimeStagesCached(archive,catalog.scriptIndex,"models/mapobjects/bitch/hologirl",nextSlot,nextSlot+32,catalog.imageCache)
   count=count+require(catalog.imageCache.misses==before and len(ignored[0])>0,"visible hologram shader reuses its decoded stage images")
-  print("PASS: "+str(count)+" QVM skin and server model warm retail contracts");return 0
+  effectAssets=["shotgunSmokePuff","bloodExplosion","rocketExplosion","shotgunSmokePuff","textures/irrelevant"]
+  effectKinds=["shader","shaderNoMip","model","shader","shader"]
+  beforeSlot=catalog.nextTextureSlot;beforeTextures=len(catalog.textures);beforeMaterials=len(catalog.materials)
+  warmed=sceneMaterials.warmRegisteredEffectImages(catalog,archive,effectAssets,effectKinds)
+  count=count+require(warmed==2,"only distinct registered effect shaders warmed")
+  count=count+require(catalog.imageCache.images.get("gfx/misc/smokepuff2b.tga")!=void and catalog.imageCache.images.get("models/weaphits/blood201.tga")!=void and catalog.imageCache.images.get("models/weaphits/blood205.tga")!=void,"shotgun smoke and blood animation decoded before combat")
+  count=count+require(catalog.imageCache.images.get("models/weaphits/rlboom/rlboom_1.jpg")==void and catalog.nextTextureSlot==beforeSlot and len(catalog.textures)==beforeTextures and len(catalog.materials)==beforeMaterials,"unregistered effect and runtime resources untouched")
+  before=catalog.imageCache.misses
+  ignored=materials.runtimeStagesCached(archive,catalog.scriptIndex,"bloodExplosion",beforeSlot,beforeSlot+32,catalog.imageCache)
+  count=count+require(len(ignored[0])>0 and catalog.imageCache.misses==before,"first blood draw reuses warmed images")
+  effectKinds[2]="shader"
+  warmed=sceneMaterials.warmRegisteredEffectImages(catalog,archive,effectAssets,effectKinds)
+  count=count+require(warmed==3 and catalog.imageCache.images.get("models/weaphits/rlboom/rlboom_1.jpg")!=void and catalog.nextTextureSlot==beforeSlot,"later registered rocket effect warms without assigning slots")
+  print("PASS: "+str(count)+" QVM skin, model and effect warm retail contracts");return 0
 end function
