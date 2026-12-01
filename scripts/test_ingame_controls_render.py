@@ -6,6 +6,7 @@ statements come directly from qvm_preview_app.ml; no copied engine is checked in
 """
 from __future__ import annotations
 import argparse
+from bisect import bisect_left
 from contextlib import nullcontext
 import json
 import os
@@ -192,6 +193,23 @@ PRESENT_REPORT = """  print "PRESENT_FREQUENCY ticks_per_second="+str(replayQpcR
   end for
 """
 
+GC_LOCK_INIT = "  replayLockStats=array(191,0)\n  replayPresentTicks=array(maxFrames,0)\n"
+GC_LOCK_CAPTURE = """  // Let an in-flight background collection finish after the measured loop.
+  time.sleep(100)
+  for replayLockIndex=0 to 190 replayLockStats[replayLockIndex]=gc_lock_stat(replayLockIndex) end for
+"""
+GC_LOCK_REPORT = """  print "GC_LOCK_FREQUENCY qpc_hz="+str(replayLockStats[0])
+  replayLockNames=["tlab_refill","direct_alloc","free_snapshot","bitmap_clear","completion_hold"]
+  for replayLockCategory=0 to 4
+    replayLockBase=1+replayLockCategory*6
+    print "GC_LOCK_CATEGORY name="+replayLockNames[replayLockCategory]+" count="+str(replayLockStats[replayLockBase])+" total_ticks="+str(replayLockStats[replayLockBase+1])+" max_ticks="+str(replayLockStats[replayLockBase+2])+" max_end_qpc="+str(replayLockStats[replayLockBase+3])+" slow_count="+str(replayLockStats[replayLockBase+4])+" latest_slow_end_qpc="+str(replayLockStats[replayLockBase+5])
+    for replayLockSlot=0 to 15
+      replayLockEvent=31+replayLockCategory*32+replayLockSlot*2
+      if replayLockStats[replayLockEvent]>0 then print "GC_LOCK_EVENT name="+replayLockNames[replayLockCategory]+" slot="+str(replayLockSlot)+" duration_ticks="+str(replayLockStats[replayLockEvent])+" end_qpc="+str(replayLockStats[replayLockEvent+1]) end if
+    end for
+  end for
+"""
+
 
 def replace_boundary(text: str, anchor: str, replacement: str) -> str:
     if text.count(anchor) != 1:
@@ -229,23 +247,33 @@ def add_cpu_profile(text: str, loop: str, finish: str, slow: str, profile_min_ms
     return replace_boundary(text, finish, finish + result)
 
 
-def add_present_profile(text: str, loop: str, finish: str) -> str:
+def add_present_profile(text: str, loop: str, finish: str, gc_lock_profile: bool = False) -> str:
     """Record QPC intervals at the productive SwapBuffers call without per-frame logging."""
     text = replace_boundary(text, "function fail(message)", PRESENT_HELPERS + "function fail(message)")
-    text = replace_boundary(text, loop, PRESENT_INIT + loop)
+    init = PRESENT_INIT + (GC_LOCK_INIT if gc_lock_profile else "")
+    before = PRESENT_BEFORE
+    report = PRESENT_REPORT
+    if gc_lock_profile:
+        before = before.replace("    replayPresentAtTick=replayQpc(replayQpcBuffer)\n",
+                                "    replayPresentAtTick=replayQpc(replayQpcBuffer)\n    replayPresentTicks[frames]=replayPresentAtTick\n")
+        report = report.replace('+" interval_us="+',
+                                '+" qpc_tick="+str(replayPresentTicks[replayPresentIndex])+" interval_us="+')
+    text = replace_boundary(text, loop, init + loop)
     text = replace_boundary(text, loop, loop + PRESENT_LOOP)
     normal_present = "    window.present();renderMs=renderMs+window.milliseconds()-afterBatch;frames=frames+1\n"
     paced_present = "    window.present()\n"
     if normal_present in text:
         text = replace_boundary(text, normal_present,
-                                PRESENT_BEFORE + "    window.present()\n" + PRESENT_AFTER +
+                                before + "    window.present()\n" + PRESENT_AFTER +
                                 "    renderMs=renderMs+window.milliseconds()-afterBatch;frames=frames+1\n")
     else:
         text = replace_boundary(text, paced_present,
-                                PRESENT_BEFORE + paced_present + PRESENT_AFTER)
+                                before + paced_present + PRESENT_AFTER)
     completed = "audioMs=audioMs+window.milliseconds()-audioStartedAt;elapsedFrameMs=window.milliseconds()-startedAt;totalMs=totalMs+elapsedFrameMs"
     text = replace_boundary(text, completed, completed + ";replayPresentWork[frames-1]=elapsedFrameMs")
-    return replace_boundary(text, finish, PRESENT_REPORT + finish)
+    return replace_boundary(text, finish,
+                            finish + (GC_LOCK_CAPTURE if gc_lock_profile else "") + report +
+                            (GC_LOCK_REPORT if gc_lock_profile else ""))
 
 
 def add_cache_profile(text: str, loop: str, frame: int) -> str:
@@ -344,7 +372,7 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
              profile_min_ms: int = 50, gc_frame_step: bool = False,
              present_profile: bool = False, swap_override: bool = False,
              no_gc_stats: bool = False, cache_profile_frame: int = 0,
-             worker_profile: bool = False) -> Path:
+             worker_profile: bool = False, gc_lock_profile: bool = False) -> Path:
     source = app.read_text(encoding="utf-8")
     if no_gc_stats and re.search(r"\bgc_stat\s*\(", source):
         raise RuntimeError("--no-gc-stats cannot replace gc_stat calls in the product source")
@@ -410,7 +438,7 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
     if worker_profile:
         text = add_worker_profile(text, finish)
     if present_profile:
-        text = add_present_profile(text, loop, finish)
+        text = add_present_profile(text, loop, finish, gc_lock_profile)
     if no_gc_stats:
         # A/B isolation: any gc_stat reference enables compiler-side GC
         # diagnostics, including a full free-bin scan at cycle completion.
@@ -458,6 +486,53 @@ def present_summary(log: str, spike_ms: float) -> tuple[dict, list[str]]:
     return summary, lines
 
 
+def gc_lock_summary(log: str) -> dict:
+    """Align the compiler's bounded QPC outlier rings with presentation intervals."""
+    frequency = re.search(r"^GC_LOCK_FREQUENCY qpc_hz=(\d+)$", log, re.MULTILINE)
+    if not frequency or int(frequency[1]) <= 0:
+        return {}
+    hz = int(frequency[1])
+    presents = [{key: int(value) for key, value in
+                 (field.split("=", 1) for field in line.split()[1:])
+                 if key in ("frame", "qpc_tick", "interval_us")}
+                for line in log.splitlines() if line.startswith("PRESENT_FRAME ")]
+    presents = [row for row in presents if "qpc_tick" in row]
+    ticks = [row["qpc_tick"] for row in presents]
+
+    def frame_for(end_tick: int) -> dict | None:
+        slot = bisect_left(ticks, end_tick)
+        if 0 < slot < len(ticks) and end_tick > ticks[slot - 1]:
+            row = presents[slot]
+            return {"frame": row["frame"], "present_interval_ms": row["interval_us"] / 1000.0}
+        return None
+
+    categories = {}
+    for line in log.splitlines():
+        if not line.startswith("GC_LOCK_CATEGORY "):
+            continue
+        fields = dict(field.split("=", 1) for field in line.split()[1:])
+        name = fields.pop("name")
+        row = {key: int(value) for key, value in fields.items()}
+        row["total_ms"] = row["total_ticks"] * 1000.0 / hz
+        row["max_ms"] = row["max_ticks"] * 1000.0 / hz
+        row["max_present"] = frame_for(row["max_end_qpc"])
+        categories[name] = row
+    events = []
+    for line in log.splitlines():
+        if not line.startswith("GC_LOCK_EVENT "):
+            continue
+        fields = dict(field.split("=", 1) for field in line.split()[1:])
+        row = {"name": fields["name"], "slot": int(fields["slot"]),
+               "duration_ticks": int(fields["duration_ticks"]),
+               "end_qpc": int(fields["end_qpc"])}
+        row["duration_ms"] = row["duration_ticks"] * 1000.0 / hz
+        row["present"] = frame_for(row["end_qpc"])
+        events.append(row)
+    if len(categories) != 5 or len(presents) < 1:
+        return {}
+    return {"qpc_hz": hz, "categories": categories, "slow_events": events}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-root", type=Path, required=True)
@@ -483,6 +558,10 @@ def main() -> None:
                         help="Sample main-thread cycles by phase and print slow-frame breakdowns")
     parser.add_argument("--no-gc-stats", action="store_true",
                         help="Omit all gc_stat calls from replay; gc_stat-derived log fields become zero placeholders")
+    parser.add_argument("--gc-lock-profile", action="store_true",
+                        help="Opt-in 1.3.18 QPC lock profile without gc_stat; requires --present-profile and --no-gc-stats")
+    parser.add_argument("--gc-limit", choices=("128m", "256m", "384m", "512m"),
+                        help="Diagnostic compiler GC limit override (default: published playable setting)")
     parser.add_argument("--present-profile", action="store_true",
                         help="Record QPC intervals between productive SwapBuffers calls and aligned phase counters")
     parser.add_argument("--present-spike-ms", type=float, default=25.0,
@@ -522,6 +601,9 @@ def main() -> None:
         parser.error("--gc-frame-budget-us requires --gc-frame-step")
     if args.gc_frame_step and not args.compiler_root:
         parser.error("--gc-frame-step requires an explicit 1.3.15+ compiler root")
+    if args.gc_lock_profile and (not args.present_profile or not args.no_gc_stats or
+                                 not (args.published_compiler or args.compiler_root)):
+        parser.error("--gc-lock-profile requires --present-profile, --no-gc-stats and a published or explicit 1.3.18+ compiler")
     if args.frames < 20:
         raise RuntimeError("Replay needs at least 20 frames")
     out = ROOT / "build/reference/controls_render_replay"
@@ -544,7 +626,7 @@ def main() -> None:
                          args.profile_min_ms, args.gc_frame_step,
                          args.present_profile, args.swap_interval is not None,
                          args.no_gc_stats, args.cache_profile_frame,
-                         args.worker_profile)
+                         args.worker_profile, args.gc_lock_profile)
     worker_profile = source_root / "mq3/client/local_server_worker.ml"
     app_hash = sha(app)
     qvms = ROOT / "build/reference/qvms"
@@ -556,6 +638,12 @@ def main() -> None:
             build_native(native_dir, msvc_env("x64"))
     published_compiler = args.published_compiler or args.compiler_root is not None or os.environ.get("MQ3_BUILD_TOOLCHAIN") == "release"
     runtime_flags = PLAYABLE_RUNTIME_FLAGS if published_compiler else TEST_RUNTIME_FLAGS
+    if args.gc_limit:
+        runtime_flags = list(runtime_flags)
+        runtime_flags[runtime_flags.index("--gc-limit") + 1] = args.gc_limit
+        runtime_flags = tuple(runtime_flags)
+    if args.gc_lock_profile:
+        runtime_flags = (*runtime_flags, "--gc-lock-profile")
     exe = native_dir / ("controls_render_replay" + ("_" + args.label if args.label else "") + ".exe")
     stamp = exe.with_suffix(".inputs.json")
     compiler_lock = build_file_lock(ROOT / "build/release-build.lock") if published_compiler else nullcontext()
@@ -614,6 +702,7 @@ def main() -> None:
                                 cwd=native_dir, env=env, stdout=trace, stderr=subprocess.STDOUT, timeout=900)
     log = log_path.read_text(encoding="utf-8", errors="replace")
     presentation, present_lines = present_summary(log, args.present_spike_ms) if args.present_profile else ({}, [])
+    gc_lock = gc_lock_summary(log) if args.gc_lock_profile else {}
     passed = (result.returncode == 0 and "REPLAY presented frame=16" in log and
               re.search(r"QVM preview: .*frames=" + str(args.frames) + r"(?: |$)", log, re.MULTILINE) is not None
               and "Error occured:" not in log)
@@ -629,6 +718,8 @@ def main() -> None:
         passed = passed and bool(cpu_means)
     if args.present_profile:
         passed = passed and presentation.get("count") == args.frames - 1
+    if args.gc_lock_profile:
+        passed = passed and gc_lock.get("qpc_hz") == presentation.get("qpc_hz")
     if args.cache_profile_frame:
         passed = (passed and f"CG_CACHE frame={args.cache_profile_frame} " in log
                   and f"CG_MARK frame={args.cache_profile_frame} " in log)
@@ -653,6 +744,8 @@ def main() -> None:
               "present_profile": args.present_profile, "present_intervals": presentation,
               "swap_interval": args.swap_interval,
               "gc_frame_step": args.gc_frame_step, "gc_frame_budget_us": args.gc_frame_budget_us,
+              "gc_lock_profile": args.gc_lock_profile, "gc_lock": gc_lock,
+              "gc_limit": args.gc_limit or runtime_flags[runtime_flags.index("--gc-limit") + 1],
               "qvm_profile": args.qvm_profile, "profile_frame": args.profile_frame, "profile_min_ms": args.profile_min_ms,
               "cache_profile_frame": args.cache_profile_frame,
               "worker_profile": args.worker_profile,
