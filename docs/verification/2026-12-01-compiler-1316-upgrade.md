@@ -56,7 +56,16 @@ window including safepoint coordination, not precisely the blocked main-thread
 time, so the frame-2779 difference cannot be assigned wholly to GC. The
 new frame-2779 interval remains 51.043 ms with zero recorded worker wait and
 a 0.068 ms `SwapBuffers` call. CGame collision, model expansion, and scene
-batching remain the main work to optimize.
+batching remain significant. Collector heap-monitor waits outside the
+stop-window counter need direct measurement before ranking all remaining
+spike causes.
+
+Both comparison replays inject `gc_stat` diagnostics. Under MiniLang 1.3.16,
+that call also enables a collector free-bin statistics scan that the normal
+GUI EXE does not compile. These numbers characterize the replay builds, not
+an interactive timing trace of the unmodified EXE. The
+[follow-up frame-spike audit](2026-12-01-residual-frame-spikes.md) separates
+this diagnostic effect from the remaining game and renderer work.
 
 The primary reproduction commands are:
 
@@ -67,6 +76,6 @@ python scripts/test_ingame_controls_render.py --published-compiler --data-root b
 ```
 
 The original Q3DM4 impact sequence also has substantial CGame collision,
-model expansion, and scene-batch work without a GC pause. A collector
-improvement cannot by itself make that sequence consistently fit a 16.7 ms
-frame budget.
+model expansion, and scene-batch work with no measured GC stop window.
+That counter does not exclude heap-monitor waits. Both runtime and scene
+paths need direct measurement before claiming a 16.7 ms frame budget.

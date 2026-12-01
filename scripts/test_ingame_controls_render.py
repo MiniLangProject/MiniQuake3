@@ -283,8 +283,11 @@ def generate_worker_profile(out: Path, source: Path) -> Path:
 
 def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_frame: int,
              profile_min_ms: int = 50, gc_frame_step: bool = False,
-             present_profile: bool = False, swap_override: bool = False) -> Path:
+             present_profile: bool = False, swap_override: bool = False,
+             no_gc_stats: bool = False) -> Path:
     source = app.read_text(encoding="utf-8")
+    if no_gc_stats and re.search(r"\bgc_stat\s*\(", source):
+        raise RuntimeError("--no-gc-stats cannot replace gc_stat calls in the product source")
     video = "  if mode==void then mode=desktopVideo.open(state.context.cvars) end if"
     override = '''  replayWidth=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_width")
   replayHeight=cvar.variableIntegerValue(state.context.cvars,"mq3_regression_height")
@@ -344,6 +347,12 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
                                 "localServerWorker.submit(serverWorker,state,serverTime,simulationTime,steps,created!=void,not paused,frames+1)")
     if present_profile:
         text = add_present_profile(text, loop, finish)
+    if no_gc_stats:
+        # A/B isolation: any gc_stat reference enables compiler-side GC
+        # diagnostics, including a full free-bin scan at cycle completion.
+        text = re.sub(r"\bgc_stat\(\s*\d+\s*\)", "0", text)
+        if re.search(r"\bgc_stat\s*\(", text):
+            raise RuntimeError("--no-gc-stats left an unhandled gc_stat call")
     target = out / "modules/mq3/tests/controls_render_app.ml"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8", newline="\n")
@@ -408,6 +417,8 @@ def main() -> None:
                         help="Use a fixed simulation step for reproducible movement/combat")
     parser.add_argument("--cpu-profile", action="store_true",
                         help="Sample main-thread cycles by phase and print slow-frame breakdowns")
+    parser.add_argument("--no-gc-stats", action="store_true",
+                        help="Omit all gc_stat calls from replay; gc_stat-derived log fields become zero placeholders")
     parser.add_argument("--present-profile", action="store_true",
                         help="Record QPC intervals between productive SwapBuffers calls and aligned phase counters")
     parser.add_argument("--present-spike-ms", type=float, default=25.0,
@@ -461,7 +472,8 @@ def main() -> None:
     app = source_root / "mq3/client/qvm_preview_app.ml"
     generated = generate(out, app, args.cpu_profile, args.qvm_profile, args.profile_frame,
                          args.profile_min_ms, args.gc_frame_step,
-                         args.present_profile, args.swap_interval is not None)
+                         args.present_profile, args.swap_interval is not None,
+                         args.no_gc_stats)
     worker_profile = source_root / "mq3/client/local_server_worker.ml"
     app_hash = sha(app)
     qvms = ROOT / "build/reference/qvms"
@@ -560,6 +572,8 @@ def main() -> None:
         passed = passed and movement is not None and all(int(value) > 0 for value in movement.groups()[:2]) and (args.map == "q3dm4" or int(movement.group(3)) > 0)
     report = {"passed": passed, "mode": args.mode, "map": args.map, "singleplayer": args.singleplayer, "bots": args.bots, "width": args.width, "height": args.height, "frames": args.frames,
               "fixed_step_ms": args.fixed_step_ms, "cpu_profile": args.cpu_profile,
+              "no_gc_stats": args.no_gc_stats,
+              "gc_stats_fields": "zero_placeholders" if args.no_gc_stats else "measured",
               "present_profile": args.present_profile, "present_intervals": presentation,
               "swap_interval": args.swap_interval,
               "gc_frame_step": args.gc_frame_step, "gc_frame_budget_us": args.gc_frame_budget_us,
