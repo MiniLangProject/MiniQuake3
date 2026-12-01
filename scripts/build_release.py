@@ -20,16 +20,16 @@ from build import (build_file_lock, build_native, native_build_lock,
                    set_pe_windows_subsystem, valid_minilang_cache, valid_qvm_cache)
 from inventory import sha
 
-RELEASE = "1.3.9"
-PACKAGE_SHA256 = "46cbe327d0b42085045ba4f5e1a71bfb395ebc7b10bb3956285db6e469fbfc70"
-COMPILER_SHA256 = "269aecaa2232b634809edd80be95eda52f837ad4be022f9a778633bd47d9ba62"
+RELEASE = "1.3.16"
+PACKAGE_SHA256 = "34de68bc709649104ae1110af3d179b97906d6b3c098b874d4b52d93c0a9faa9"
+COMPILER_SHA256 = "ca6b992f598d56b8ba7913d6dcea107e111c4ef964205f95c4b9187ea08bc669"
 TEST_RUNTIME_FLAGS = ("--heap-reserve", "1g", "--heap-commit", "32m", "--gc-limit", "256m")
 # The real-time app collects in the background to avoid multi-second pauses
 # when the game and renderer allocate during combat.
 PLAYABLE_RUNTIME_FLAGS = ("--heap-reserve", "2g", "--heap-commit", "128m",
                           "--gc-limit", "128m", "--gc-concurrent")
 PACKAGE_URL = ("https://github.com/MiniLangProject/MiniLangCompilerML/releases/download/"
-               "v1.3.9/MiniLangCompilerML-1.3.9-windows-x64.zip")
+               f"v{RELEASE}/MiniLangCompilerML-{RELEASE}-windows-x64.zip")
 
 
 def unpack_checked(package: Path, destination: Path) -> None:

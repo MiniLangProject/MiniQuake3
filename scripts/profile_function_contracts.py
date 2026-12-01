@@ -17,7 +17,7 @@ import re
 import subprocess
 
 from build import build_file_lock, minilang_inputs
-from build_release import COMPILER_SHA256, PLAYABLE_RUNTIME_FLAGS, prepare_compiler
+from build_release import COMPILER_SHA256, PLAYABLE_RUNTIME_FLAGS, RELEASE, prepare_compiler
 from test_ingame_controls_render import archive_path, generate
 from toolchain import ROOT, run
 
@@ -57,12 +57,9 @@ def main() -> None:
     probe = out / "profile_replay.ml"
     probe.write_text(entry.replace(ENTRY, REPORT), encoding="utf-8", newline="\n")
     binary = out / "profile_replay.exe"
-    compiler_root = ROOT / "build/toolchains/MiniLang-1.3.9/MiniLangCompilerML-1.3.9-windows-x64"
-    compiler = compiler_root / "mlc.exe"
-    if not compiler.is_file():
-        compiler, compiler_root = prepare_compiler()
+    compiler, compiler_root = prepare_compiler()
     if digest(compiler)!=COMPILER_SHA256:
-        raise RuntimeError("Pinned MiniLang 1.3.9 compiler hash mismatch")
+        raise RuntimeError(f"Pinned MiniLang {RELEASE} compiler hash mismatch")
     inputs = minilang_inputs(probe, compiler)
     inputs["generated_app"] = digest(generated)
     inputs["profile_flags"] = [*PLAYABLE_RUNTIME_FLAGS, "--profile-calls"]
@@ -98,7 +95,7 @@ def main() -> None:
     if not calls:
         raise RuntimeError("callStats() returned no nonzero function counters")
     summary = {"frames": args.frames, "fixed_step_ms": args.fixed_step_ms,
-               "binary_sha256": digest(binary), "compiler": "published 1.3.9",
+               "binary_sha256": digest(binary), "compiler": f"published {RELEASE}",
                "instrumented": True, "scope": "call counts only, not FPS",
                "functions": sorted(calls.items(), key=lambda pair: pair[1], reverse=True)}
     (out / f"summary_{args.frames}.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

@@ -19,6 +19,7 @@ import subprocess
 import time
 
 from PIL import Image, ImageStat
+from build_release import RELEASE
 from toolchain import ROOT
 
 BUILD = ROOT / "build"
@@ -143,7 +144,7 @@ def main() -> int:
               "workflow_run": os.environ.get("GITHUB_RUN_ID"), "capture_method": "MQ3_CAPTURE native framebuffer BMP -> lossless PNG",
               "image_processing": "RGB encoding only; no crop, resize, enhancement or generated pixels",
               "game_sha256": digest(exe), "replay_sha256": digest(replay), "pak0_sha256": digest(pak),
-              "compiler": "published MiniLang 1.3.9; not historical frozen-toolchain parity",
+              "compiler": f"published MiniLang {RELEASE}; not historical frozen-toolchain parity",
               "captures": [], "limits": ["Automated capture, not an interactive playthrough", "Capture I/O is enabled; timings are not benchmarks"]}
     report["captures"].append(capture("main-menu", [str(exe)], args.output, menu=True))
     for arena in ("q3dm0", "q3dm1"):
