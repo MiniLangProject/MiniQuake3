@@ -860,6 +860,9 @@ function addModelOptimized(output,decoded,selection,entityIndex,maxTrianglesPerS
   end for
   output.modelEntities=output.modelEntities+1;return void
 end function
+// Inline BSP surfaces can keep the same triangle slots across moving frames.
+// Transform all corners before mutating a retained slot, then refill its
+// owned arrays directly so an unsuccessful transform leaves the old view intact.
 /// Updates `output.modelEntities` in `mq3.renderer.qvm_scene_geometry.addInlineModel`.
 /// @param output Mutable record or buffer; this call updates `output.modelEntities`.
 /// @param decoded Record providing `decoded.origin`, `decoded.axis`, `decoded.shaderRGBA`, `decoded.shaderTexCoord`, `decoded.shaderTime`, `decoded.hModel`.
@@ -868,15 +871,32 @@ end function
 function addInlineModel(output,decoded,wrapped,entityIndex)
   model=wrapped[0];orientation=viewMath.orientation(decoded.origin,decoded.axis)
   for each source in model.renderData.triangles
-    positions=array(3,void);normals=array(3,void);coords=array(3,void);lightmapCoords=array(3,void);colors=array(3,void)
-    for corner=0 to 2
-      vertex=source.vertices[corner];point=viewMath.localPointToWorld(vertex.position,orientation);if point is error then return point end if
-      direction=viewMath.localNormalToWorld(vertex.normal,orientation);if direction is error then return direction end if
-      positions[corner]=point;normals[corner]=direction;coords[corner]=vertex.baseUV;lightmapCoords[corner]=vertex.lightmapUV;colors[corner]=vertex.color
-    end for
+    a=source.vertices[0];b=source.vertices[1];c=source.vertices[2]
+    pa=viewMath.localPointToWorld(a.position,orientation);if pa is error then return pa end if
+    na=viewMath.localNormalToWorld(a.normal,orientation);if na is error then return na end if
+    pb=viewMath.localPointToWorld(b.position,orientation);if pb is error then return pb end if
+    nb=viewMath.localNormalToWorld(b.normal,orientation);if nb is error then return nb end if
+    pc=viewMath.localPointToWorld(c.position,orientation);if pc is error then return pc end if
+    nc=viewMath.localNormalToWorld(c.normal,orientation);if nc is error then return nc end if
+    if output.triangleCount>=len(output.triangles) then return fail("triangle capacity exceeded") end if
+    slot=output.triangleCount;target=output.triangles[slot]
+    if target==void then
+      target=mappedTriangle(array(3,void),array(3,void),array(3,void),array(3,void),array(3,void),decoded.shaderRGBA,decoded.shaderTexCoord,decoded.shaderTime,decoded.hModel,0,decoded.customShader,"","",entityIndex,source.faceIndex,decoded.renderfx,source.lightmapIndex,source.fogIndex,false,decoded.origin,decoded.axis,model.bounds)
+      output.triangles[slot]=target
+    end if
+    target.positions[0]=pa;target.positions[1]=pb;target.positions[2]=pc
+    target.normals[0]=na;target.normals[1]=nb;target.normals[2]=nc
+    target.texCoords[0]=a.baseUV;target.texCoords[1]=b.baseUV;target.texCoords[2]=c.baseUV
+    target.lightmapCoords[0]=a.lightmapUV;target.lightmapCoords[1]=b.lightmapUV;target.lightmapCoords[2]=c.lightmapUV
+    target.colors[0]=a.color;target.colors[1]=b.color;target.colors[2]=c.color
     shaderName="";if source.textureIndex>=0 and source.textureIndex<len(model.shaderNames) then shaderName=model.shaderNames[source.textureIndex] end if
     dynamicLight=false;if source.textureIndex>=0 and source.textureIndex<len(model.dynamicLightFlags) then dynamicLight=model.dynamicLightFlags[source.textureIndex] end if
-    stored=appendTriangle(output,mappedTriangle(positions,coords,lightmapCoords,normals,colors,decoded.shaderRGBA,decoded.shaderTexCoord,decoded.shaderTime,decoded.hModel,0,decoded.customShader,shaderName,"",entityIndex,source.faceIndex,decoded.renderfx,source.lightmapIndex,source.fogIndex,dynamicLight,decoded.origin,decoded.axis,model.bounds));if stored is error then return stored end if
+    target.entityColor=decoded.shaderRGBA;target.entityTexCoord=decoded.shaderTexCoord;target.shaderTime=decoded.shaderTime
+    target.modelHandle=decoded.hModel;target.customSkin=0;target.shaderHandle=decoded.customShader;target.shaderName=shaderName;target.surfaceName=""
+    target.entityIndex=entityIndex;target.surfaceIndex=source.faceIndex;target.renderfx=decoded.renderfx
+    target.lightmapIndex=source.lightmapIndex;target.fogIndex=source.fogIndex;target.dynamicLight=dynamicLight
+    target.dynamicLightOrigin=decoded.origin;target.dynamicLightAxis=decoded.axis;target.dynamicLightBounds=model.bounds;target.vertexIds=void
+    output.triangleCount=slot+1
   end for
   output.modelEntities=output.modelEntities+1;return void
 end function

@@ -151,6 +151,23 @@ function writeTriangle(geometry,index as int,resolved,fallbackBase as int)
   end if
   return void
 end function
+// Dynamic-light geometry sees the same converted vertices as the regular
+// pass. Keep a separate triangle record for its own material/index order,
+// but share the already updated vertex records instead of converting them
+// a second time for every light-eligible surface.
+/// Updates the light-pass triangle at `index` from a regular-pass triangle.
+/// @param geometry Mutable light-pass geometry.
+/// @param index Destination triangle index in the light-pass geometry.
+/// @param regularTriangle Converted triangle from the current regular pass.
+function writeSharedDynamicTriangle(geometry,index as int,regularTriangle)
+  target=geometry.triangles[index]
+  if target==void then
+    geometry.triangles[index]=renderData.RenderTriangle(regularTriangle.vertices,regularTriangle.textureIndex,regularTriangle.lightmapIndex,regularTriangle.fogIndex,-1,index)
+  else
+    target.vertices=regularTriangle.vertices;target.textureIndex=regularTriangle.textureIndex;target.lightmapIndex=regularTriangle.lightmapIndex;target.fogIndex=regularTriangle.fogIndex
+  end if
+  return void
+end function
 // Each view owns its vertex records. Preserve catalog order within each pass
 // and allocate fallback IDs above every source ID, including filtered surfaces.
 /// @param prepared Mutable record or buffer; this call updates `prepared.geometry`, `prepared.depthHackGeometry`, `prepared.dynamicGeometry`.
@@ -179,7 +196,7 @@ function prepareGeometry(prepared,catalog)
     else
       writeTriangle(prepared.geometry,regular,resolved,fallbackBase);regular=regular+1
       if receivesDynamicLight(catalog,resolved) then
-        writeTriangle(prepared.dynamicGeometry,dynamic,resolved,fallbackBase);dynamic=dynamic+1
+        writeSharedDynamicTriangle(prepared.dynamicGeometry,dynamic,prepared.geometry.triangles[regular-1]);dynamic=dynamic+1
       end if
     end if
   end for
