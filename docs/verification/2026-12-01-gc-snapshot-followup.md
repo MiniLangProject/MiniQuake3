@@ -25,3 +25,25 @@ The opt-in phase profile passed the full concurrent-GC matrix with the self-host
 The expensive operation is repeatedly rebuilding the free-range exclusion bitmap from every free-list node under one monitor hold. The next prototype should maintain an allocation-aware free-range index as blocks enter and leave the central free lists and when TLAB tails return. Its snapshot must be immutable for the collector, while allocation and free can proceed in a separate active epoch. The transition must establish a coherent frontier and root handshake; a detached free list alone is insufficient. A bounded mutation log or epoch scheme can reconcile updates that occur while a bitmap copy is prepared outside the monitor. Verify each epoch against a heap walk: no live object may be classified free, every free range must be represented once, and allocated ranges must not overlap. Then run the full concurrent-GC matrix, repeated thread stress tests, and the same game replay with committed-heap and frame-time comparisons.
 
 The target is to reduce the long monitor hold to a short metadata publication step. A concurrent collector cannot honestly promise that no thread ever waits: root handshakes, allocation synchronization, operating-system scheduling, and finite memory still impose latency. The present compiler does **not** have a validated pause-free snapshot path, so no experimental algorithm was enabled in production.
+
+## Free-range index prototype
+
+The next step above has now been implemented on experimental branches in both compilers. A second bitmap tracks central free bytes: `fn_gc_free_push` sets a range, and `fn_gc_free_take` clears it while the heap monitor is held. A GC cycle copies that active bitmap into the immutable exclusion bitmap, clears the central bins, and coalesces the copied ranges. Index updates are suspended during this coalescing because the union of free bytes does not change. The first cycle seeds the index from the original full scan. If the heap exceeds index capacity, the next cycle falls back to the full scan and reseeds a larger bitmap. A metadata-allocation failure invalidates the index. The index is private to the experimental compiler builds; the released 1.3.18 toolchain is unchanged.
+
+The same Q3DM4 3,200-frame replay completed on the final prototype. All rows below are single runs; frame percentiles can vary with GPU and OS scheduling.
+
+| Measure | Phase-instrumented 1.3.18 | Final free-range index |
+| --- | ---: | ---: |
+| Snapshot monitor hold, mean / max | 20.819 / 27.187 ms | **6.407 / 13.883 ms** |
+| Free-list protection, total over 64 cycles | 985.784 ms | **9.695 ms** |
+| TLAB acquisition wait, maximum | 27.612 ms | **11.742 ms** |
+| Direct allocation acquisition wait, maximum | 25.365 ms | **7.904 ms** |
+| Present P50 / P95 / P99 | 16.833 / 27.489 / 42.450 ms | 16.970 / 27.878 / 36.680 ms |
+| Present intervals at least 25 ms | 252 | 315 |
+| Heap committed at frame 3,000 | 416 MiB | 416 MiB |
+
+The snapshot hold fell about 69% and the maximum allocation waits fell substantially. P99 presentation improved in this run, while P95 and the count of intervals at least 25 ms did not. The latter differences do not establish an overall frame-rate improvement. Coalescing remains under the monitor for about 5.95 ms per cycle, so the prototype does **not** eliminate pauses.
+
+Both compilers passed the full Windows concurrent-GC matrix with identical output images across their normal/object pipelines and across native/Python compilers. The final native image passed 100 additional `tlab_shared_heap` runs without failure. In five alternating runs of `benchmarks/concurrent_gc_reuse.ml`, median wall time was 1.195 s before and 1.192 s with the index; both had zero heap growth. Peak RSS increased from 212.30 to 215.31 MB, about 3 MB of additional bitmap metadata for that smaller workload. The untracked measurement files remain under `build/` in the respective worktrees.
+
+To shorten the remaining hold, coalescing would need collector-private bins and a safe publication protocol that handles TLAB retirement, new frees, and the root handshake. The previous trial that simply released the monitor during coalescing failed 16 of 100 TLAB stress runs. That path must not be enabled without a redesigned handoff and repeated correctness checks.
