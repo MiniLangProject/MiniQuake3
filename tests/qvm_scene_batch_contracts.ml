@@ -54,6 +54,27 @@ function main(args)
   count=count+require(dynamicRefreshed.batch.passes[0].sourcePositions==dynamicFresh.batch.passes[0].sourcePositions and dynamicRefreshed.batch.passes[0].sourceColors==dynamicFresh.batch.passes[0].sourceColors and dynamicRefreshed.batch.passes[0].sourceEntityColors==dynamicFresh.batch.passes[0].sourceEntityColors and dynamicRefreshed.batch.passes[0].sourceEntityTexCoords==dynamicFresh.batch.passes[0].sourceEntityTexCoords and dynamicRefreshed.batch.passes[0].sourceShaderTimes==dynamicFresh.batch.passes[0].sourceShaderTimes,"dynamic pass source arrays stay synchronized")
   worldBatch.updatePass(dynamicRefreshed.batch.passes[0],3000);u=numeric.bitsFloat(numeric.readU32(dynamicRefreshed.batch.passes[0].commands.data,32));v=numeric.bitsFloat(numeric.readU32(dynamicRefreshed.batch.passes[0].commands.data,36))
   count=count+require(u==0.5 and v==0.75,"QVM entity texture translation reaches retained UVs with shader-time offset")
+  // Interleave material IDs so a refresh must retain each stage's source
+  // triangle order while keeping fog slots aligned with those same triangles.
+  firstA=sourceTriangle(30.0,white,white,1);firstA.fogIndex=2
+  middleB=sourceTriangle(31.0,white,white,1);middleB.fogIndex=2
+  lastA=sourceTriangle(32.0,white,white,1);lastA.fogIndex=3
+  twoStage=sceneMaterials.Material(0,"twoStage","twoStage",image,336,[stage,stage],[],false,3.0,false,false,0.0,0.0,false)
+  otherStage=sceneMaterials.Material(1,"otherStage","otherStage",image,336,[stage],[],false,3.0,false,false,0.0,0.0,false)
+  interleaved=catalogFor([firstA,middleB,lastA],[twoStage,otherStage]);interleaved.triangles[1]=sceneMaterials.ResolvedTriangle(middleB,1)
+  interleavedPrepared=sceneBatch.build(interleaved);if interleavedPrepared is error then return interleavedPrepared end if
+  retainedFirstPass=interleavedPrepared.batch.passes[0]
+  firstA=sourceTriangle(40.0,red,white,1);firstA.fogIndex=2
+  middleB=sourceTriangle(41.0,red,white,1);middleB.fogIndex=2
+  lastA=sourceTriangle(42.0,red,white,1);lastA.fogIndex=3
+  interleaved.triangles=[sceneMaterials.ResolvedTriangle(firstA,0),sceneMaterials.ResolvedTriangle(middleB,1),sceneMaterials.ResolvedTriangle(lastA,0)]
+  interleavedRefreshed=sceneBatch.refresh(interleavedPrepared,interleaved);if interleavedRefreshed is error then return interleavedRefreshed end if
+  interleavedFresh=sceneBatch.build(interleaved);if interleavedFresh is error then return interleavedFresh end if
+  count=count+require(interleavedRefreshed==interleavedPrepared and interleavedRefreshed.batch.passes[0]==retainedFirstPass and len(interleavedRefreshed.batch.passes)==3 and interleavedRefreshed.batch.passes[0].textureIndex==0 and interleavedRefreshed.batch.passes[1].textureIndex==0 and interleavedRefreshed.batch.passes[2].textureIndex==1 and interleavedRefreshed.batch.passes[0].sourcePositions[0][0][0]==40.0 and interleavedRefreshed.batch.passes[0].sourcePositions[1][0][0]==42.0 and interleavedRefreshed.batch.passes[2].sourcePositions[0][0][0]==41.0,"interleaved material stages preserve stable source order on retained refresh")
+  count=count+require(interleavedRefreshed.batch.passes[0].commands.data==interleavedFresh.batch.passes[0].commands.data and interleavedRefreshed.batch.passes[1].commands.data==interleavedFresh.batch.passes[1].commands.data and interleavedRefreshed.batch.passes[2].commands.data==interleavedFresh.batch.passes[2].commands.data,"all interleaved stage commands match a fresh build")
+  interleavedFog=playableFog.Catalog([void,void,volume,volume],319,playableFog.textureImage())
+  fogCount=sceneBatch.attachFog(interleavedRefreshed,interleavedFog);if fogCount is error then return fogCount end if
+  count=count+require(interleavedRefreshed.batch.passes[0].fogIndexes==[2,3] and interleavedRefreshed.batch.passes[1].fogIndexes==[2,3] and interleavedRefreshed.batch.passes[2].fogIndexes==[2],"interleaved and repeated shader stages receive fog in source order")
   identity=[[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]];brushBounds=[[-1.0,-1.0,-1.0],[1.0,1.0,1.0]];brushTriangle=sourceTriangle(4.0,white,white,1);brushTriangle.dynamicLight=true;brushTriangle.dynamicLightOrigin=[4.0,0.0,0.0];brushTriangle.dynamicLightAxis=identity;brushTriangle.dynamicLightBounds=brushBounds;brushCatalog=catalogFor([brushTriangle,sourceTriangle(5.0,white,white,1)],[material]);brushPrepared=sceneBatch.build(brushCatalog);if brushPrepared is error then return brushPrepared end if;lightCatalog=dynamicLights.createCatalog(318);attached=sceneBatch.attachDynamicLights(brushPrepared,brushCatalog,lightCatalog)
   count=count+require(attached==1 and len(brushPrepared.dynamicGeometry.triangles)==1 and len(brushPrepared.batch.dlightBatch.triangles)==1 and brushPrepared.batch.dlightBatch.origins[0]==[4.0,0.0,0.0],"only inline BSP geometry enters the oriented R_DlightBmodel overlay")
   count=count+require(brushPrepared.dynamicGeometry.triangles[0].vertices==brushPrepared.geometry.triangles[0].vertices,"light pass shares current converted vertices")

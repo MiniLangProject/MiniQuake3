@@ -54,9 +54,9 @@ def main():
         rows.append(struct.pack("<i10f",op,*a,*b,*c,scalar))
     inputs=output/"inputs.bin";expected=output/"expected.bin"
     inputs.write_bytes(b"".join(rows));run([output/"cm_trace_complete_oracle.exe",inputs,expected],output)
-    subprocess.run([sys.executable,ROOT/"scripts/build.py","--source","tests/cm_trace_complete_oracle.ml","--output","cm_trace_complete_oracle_test.exe"],check=True)
+    subprocess.run([sys.executable,ROOT/"scripts/build_release.py","--source","tests/cm_trace_complete_oracle.ml","--output","cm_trace_complete_oracle_test.exe"],check=True)
     print(run([ROOT/"build/cm_trace_complete_oracle_test.exe",inputs,expected],ROOT/"build",log=output/"oracle-test.log"))
-    subprocess.run([sys.executable,ROOT/"scripts/build.py","--source","tests/cm_trace_complete_contracts.ml","--output","cm_trace_complete_contracts.exe"],check=True)
+    subprocess.run([sys.executable,ROOT/"scripts/build_release.py","--source","tests/cm_trace_complete_contracts.ml","--output","cm_trace_complete_contracts.exe"],check=True)
     data=Path(sys.argv[1] if len(sys.argv)>1 else "D:/Quake3")
     import zipfile
     with zipfile.ZipFile(data/"baseq3/pak0.pk3") as archive:bsp=archive.read("maps/q3dm1.bsp")

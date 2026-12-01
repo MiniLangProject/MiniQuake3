@@ -128,7 +128,7 @@ def main():
     output=ROOT / "build/reference/collision" / ("no_curves" if args.no_curves else "curves");output.mkdir(parents=True,exist_ok=True)
     sources=build_oracle(output)
     if args.oracle_only: return
-    subprocess.run([sys.executable,ROOT / "scripts/build.py","--source","tests/collision_tests.ml","--output","collision_tests.exe"],check=True)
+    subprocess.run([sys.executable,ROOT / "scripts/build_release.py","--source","tests/collision_tests.ml","--output","collision_tests.exe"],check=True)
     records=[]
     with zipfile.ZipFile(args.data_root / "baseq3/pak0.pk3") as archive:
         names=sorted(n for n in archive.namelist() if n.startswith("maps/") and n.endswith(".bsp"))

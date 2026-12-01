@@ -248,6 +248,63 @@ def add_present_profile(text: str, loop: str, finish: str) -> str:
     return replace_boundary(text, finish, PRESENT_REPORT + finish)
 
 
+def add_cache_profile(text: str, loop: str, frame: int) -> str:
+    """Inspect one combat burst without enabling telemetry in the shipped game."""
+    text = replace_boundary(text, "import mq3.engine.local_qvm_match as match\n",
+                            "import mq3.engine.local_qvm_match as match\n"
+                            "import mq3.vm.cgame_collision_cache as replayCache\n"
+                            "import mq3.renderer.mark_fragments as replayMarks\n")
+    text = replace_boundary(text, loop,
+                            "  replayCache.enableTelemetry(state.context.cgameQueryMemo)\n"
+                            "  replayMarks.enableTelemetry(state.context.markGeometry)\n" + loop)
+    text = replace_boundary(text,
+                            "    if uiFullscreen then\n      reset=match.beginRendererFrame(state);",
+                            "    replayCache.beginFrame(state.context.cgameQueryMemo)\n"
+                            "    replayMarks.beginFrame(state.context.markGeometry)\n"
+                            "    if uiFullscreen then\n      reset=match.beginRendererFrame(state);")
+    anchor = "    afterCgame=window.milliseconds();cgameMs=cgameMs+afterCgame-afterGame\n"
+    report = ("    if frames+1>=" + str(max(1, frame - 5)) + " and frames+1<=" +
+              str(frame + 5) + " then\n"
+              "      replayCacheFrame=replayCache.frameStats(state.context.cgameQueryMemo)\n"
+              "      replayMarkFrame=replayMarks.frameStats(state.context.markGeometry)\n"
+              "      print \"CG_CACHE frame=\"+str(frames+1)+\" trace_hits=\"+str(replayCacheFrame.traceHits)+\" trace_misses=\"+str(replayCacheFrame.traceMisses)+\" trace_evictions=\"+str(replayCacheFrame.traceEvictions)+\" trace_bypass_model=\"+str(replayCacheFrame.traceBypassModel)+\" trace_bypass_alias=\"+str(replayCacheFrame.traceBypassAlias)+\" trace_bypass_world=\"+str(replayCacheFrame.traceBypassWorld)+\" mark_hits=\"+str(replayCacheFrame.markHits)+\" mark_misses=\"+str(replayCacheFrame.markMisses)+\" mark_evictions=\"+str(replayCacheFrame.markEvictions)+\" mark_bypass_invalid=\"+str(replayCacheFrame.markBypassInvalid)+\" mark_bypass_alias=\"+str(replayCacheFrame.markBypassAlias)+\" mark_bypass_world=\"+str(replayCacheFrame.markBypassWorld)+\" mark_too_large=\"+str(replayCacheFrame.markTooLarge)+\" invalidations=\"+str(replayCacheFrame.invalidations)\n"
+              "      print \"CG_MARK frame=\"+str(frames+1)+\" projections=\"+str(replayMarkFrame.projections)+\" candidate_surfaces=\"+str(replayMarkFrame.candidateSurfaces)+\" triangle_candidates=\"+str(replayMarkFrame.triangleCandidates)+\" tested_triangles=\"+str(replayMarkFrame.testedTriangles)+\" geometry_hits=\"+str(replayMarkFrame.geometryHits)+\" geometry_misses=\"+str(replayMarkFrame.geometryMisses)+\" batch_hits=\"+str(replayMarkFrame.batchHits)+\" face_hits=\"+str(replayMarkFrame.faceHits)+\" face_misses=\"+str(replayMarkFrame.faceMisses)\n"
+              "    end if\n")
+    return replace_boundary(text, anchor, anchor + report)
+
+
+def add_worker_profile(text: str, finish: str) -> str:
+    """Record queue, execution and join timing for the local server worker."""
+    setup = """  if serverWorker!=void then replayWorkerTiming=localServerWorker.setTiming(serverWorker,true);if replayWorkerTiming is error then return replayWorkerTiming end if end if
+  replayWorkerQueue=array(maxFrames,0);replayWorkerRun=array(maxFrames,0)
+  replayWorkerJoin=array(maxFrames,0);replayWorkerRemaining=array(maxFrames,0)
+  replayWorkerTicks=array(maxFrames,0)
+  replayWorkerBots=array(maxFrames,0);replayWorkerServer=array(maxFrames,0)
+  replayWorkerSnapshot=array(maxFrames,0);replayWorkerThink=array(maxFrames,0)
+"""
+    text = replace_boundary(text, "  defer localServerWorker.close(serverWorker)\n",
+                            "  defer localServerWorker.close(serverWorker)\n" + setup)
+    after = "      workerWaitMs=workerWaitMs+window.milliseconds()-waitStartedAt\n"
+    sample = """      if completed!=void then
+        replayWorkerQueue[frames]=completed.startedAt-completed.queuedAt
+        replayWorkerRun[frames]=completed.finishedAt-completed.startedAt
+        replayWorkerJoin[frames]=completed.joinedAt-completed.joinStartedAt
+        replayWorkerRemaining[frames]=completed.finishedAt-completed.joinStartedAt
+        replayWorkerTicks[frames]=completed.ticks
+        replayWorkerBots[frames]=completed.botMs
+        replayWorkerServer[frames]=completed.serverTickMs
+        replayWorkerSnapshot[frames]=completed.snapshotMs
+        replayWorkerThink[frames]=completed.clientThinkMs
+      end if
+"""
+    text = replace_boundary(text, after, after + sample)
+    report = """  for replayWorkerIndex=0 to frames-1
+    print "WORKER_FRAME frame="+str(replayWorkerIndex+1)+" queue_ms="+str(replayWorkerQueue[replayWorkerIndex])+" run_ms="+str(replayWorkerRun[replayWorkerIndex])+" join_ms="+str(replayWorkerJoin[replayWorkerIndex])+" remaining_ms="+str(replayWorkerRemaining[replayWorkerIndex])+" ticks="+str(replayWorkerTicks[replayWorkerIndex])+" bots_ms="+str(replayWorkerBots[replayWorkerIndex])+" server_ms="+str(replayWorkerServer[replayWorkerIndex])+" snapshot_ms="+str(replayWorkerSnapshot[replayWorkerIndex])+" think_ms="+str(replayWorkerThink[replayWorkerIndex])
+  end for
+"""
+    return replace_boundary(text, finish, report + finish)
+
+
 def add_qvm_profile(text: str, loop: str, finish: str, slow: str, profile_frame: int, profile_min_ms: int) -> str:
     declaration = ('extern function replayQvmProfileFrame(frame as i32,workMs as i32,minimumWorkMs as i32) '
                    'from "miniquake3_qvm.dll" symbol "mq3_qvm_profile_frame" returns i32\n\n')
@@ -262,20 +319,22 @@ def add_qvm_profile(text: str, loop: str, finish: str, slow: str, profile_frame:
 def generate_worker_profile(out: Path, source: Path) -> Path:
     """Profile the game VM on its actual worker thread in diagnostic builds."""
     text = source.read_text(encoding="utf-8")
-    text = replace_boundary(text, "import mq3.server.game_vm as gameVm\n",
-                            'import mq3.server.game_vm as gameVm\nimport mq3.platform.playable_window as window\n'
+    text = replace_boundary(text, "import mq3.platform.playable_window as window\n",
+                            'import mq3.platform.playable_window as window\n'
                             'extern function replayQvmProfileFrame(frame as i32,workMs as i32,minimumWorkMs as i32) '
                             'from "miniquake3_qvm.dll" symbol "mq3_qvm_profile_frame" returns i32\n')
-    text = replace_boundary(text, "  runBots\nend struct\n", "  runBots\n  profileFrame\nend struct\n")
-    text = replace_boundary(text, "function run(task)\n  state=task.state\n",
-                            "function run(task)\n  replayProfiled=replayQvmProfileFrame(0,0,0);profileStarted=window.milliseconds()\n  state=task.state\n")
-    text = replace_boundary(text, "  return Result(simulationTime,task.ticks,snapshotNumber,snapshotServerTime)\n",
+    text = replace_boundary(text, "  runBots\n  queuedAt\nend struct\n",
+                            "  runBots\n  queuedAt\n  profileFrame\nend struct\n")
+    text = replace_boundary(text, "function run(task)\n",
+                            "function run(task)\n  replayProfiled=replayQvmProfileFrame(0,0,0);profileStarted=window.milliseconds()\n")
+    text = replace_boundary(text,
+                            "  return Result(simulationTime,task.ticks,snapshotNumber,snapshotServerTime,task.queuedAt,startedAt,finishedAt,-1,-1,botMs,serverTickMs,snapshotMs,clientThinkMs)\n",
                             "  replayProfiled=replayQvmProfileFrame(task.profileFrame,window.milliseconds()-profileStarted,12)\n"
-                            "  return Result(simulationTime,task.ticks,snapshotNumber,snapshotServerTime)\n")
+                            "  return Result(simulationTime,task.ticks,snapshotNumber,snapshotServerTime,task.queuedAt,startedAt,finishedAt,-1,-1,botMs,serverTickMs,snapshotMs,clientThinkMs)\n")
     text = replace_boundary(text, "function submit(worker,state,hostTime,simulationTime,ticks,hasUsercmd,runBots)\n",
                             "function submit(worker,state,hostTime,simulationTime,ticks,hasUsercmd,runBots,profileFrame)\n")
-    text = replace_boundary(text, "Task(state,hostTime,simulationTime,ticks,hasUsercmd,runBots)",
-                            "Task(state,hostTime,simulationTime,ticks,hasUsercmd,runBots,profileFrame)")
+    text = replace_boundary(text, "Task(state,hostTime,simulationTime,ticks,hasUsercmd,runBots,queuedAt)",
+                            "Task(state,hostTime,simulationTime,ticks,hasUsercmd,runBots,queuedAt,profileFrame)")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
     return out
@@ -284,7 +343,8 @@ def generate_worker_profile(out: Path, source: Path) -> Path:
 def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_frame: int,
              profile_min_ms: int = 50, gc_frame_step: bool = False,
              present_profile: bool = False, swap_override: bool = False,
-             no_gc_stats: bool = False) -> Path:
+             no_gc_stats: bool = False, cache_profile_frame: int = 0,
+             worker_profile: bool = False) -> Path:
     source = app.read_text(encoding="utf-8")
     if no_gc_stats and re.search(r"\bgc_stat\s*\(", source):
         raise RuntimeError("--no-gc-stats cannot replace gc_stat calls in the product source")
@@ -345,6 +405,10 @@ def generate(out: Path, app: Path, trace_cpu: bool, trace_qvm: bool, profile_fra
         text = replace_boundary(text,
                                 "localServerWorker.submit(serverWorker,state,serverTime,simulationTime,steps,created!=void,not paused)",
                                 "localServerWorker.submit(serverWorker,state,serverTime,simulationTime,steps,created!=void,not paused,frames+1)")
+    if cache_profile_frame:
+        text = add_cache_profile(text, loop, cache_profile_frame)
+    if worker_profile:
+        text = add_worker_profile(text, finish)
     if present_profile:
         text = add_present_profile(text, loop, finish)
     if no_gc_stats:
@@ -431,6 +495,10 @@ def main() -> None:
                         help="Minimum frame time for detailed CPU and QVM diagnostics (default: 50 ms)")
     parser.add_argument("--profile-frame", type=int, default=0,
                         help="Also capture this frame in --qvm-profile regardless of its duration")
+    parser.add_argument("--cache-profile-frame", type=int, default=0,
+                        help="Log CGame collision cache hit, miss and bypass counts within five frames of this frame")
+    parser.add_argument("--worker-profile", action="store_true",
+                        help="Record queue, run and join times of the local server worker")
     parser.add_argument("--source-root", type=Path, default=ROOT / "src",
                         help="Use a frozen MiniLang source tree for an A/B baseline")
     parser.add_argument("--native-dir", type=Path, help="Use a frozen directory of the Windows DLLs for an A/B baseline")
@@ -446,6 +514,8 @@ def main() -> None:
         parser.error("--present-spike-ms must be positive")
     if args.profile_frame and (not args.qvm_profile or not 1 <= args.profile_frame <= args.frames):
         parser.error("--profile-frame requires --qvm-profile and a frame within the replay")
+    if args.cache_profile_frame and not 1 <= args.cache_profile_frame <= args.frames:
+        parser.error("--cache-profile-frame must be within the replay")
     if args.gc_frame_budget_us < -1 or args.gc_frame_budget_us > 1000000:
         parser.error("--gc-frame-budget-us must be between -1 and 1000000")
     if args.gc_frame_budget_us >= 0 and not args.gc_frame_step:
@@ -473,7 +543,8 @@ def main() -> None:
     generated = generate(out, app, args.cpu_profile, args.qvm_profile, args.profile_frame,
                          args.profile_min_ms, args.gc_frame_step,
                          args.present_profile, args.swap_interval is not None,
-                         args.no_gc_stats)
+                         args.no_gc_stats, args.cache_profile_frame,
+                         args.worker_profile)
     worker_profile = source_root / "mq3/client/local_server_worker.ml"
     app_hash = sha(app)
     qvms = ROOT / "build/reference/qvms"
@@ -558,6 +629,11 @@ def main() -> None:
         passed = passed and bool(cpu_means)
     if args.present_profile:
         passed = passed and presentation.get("count") == args.frames - 1
+    if args.cache_profile_frame:
+        passed = (passed and f"CG_CACHE frame={args.cache_profile_frame} " in log
+                  and f"CG_MARK frame={args.cache_profile_frame} " in log)
+    if args.worker_profile:
+        passed = passed and f"WORKER_FRAME frame={args.frames} " in log
     if args.qvm_profile:
         qvm_trace = qvm_path.read_text(encoding="utf-8") if qvm_path.is_file() else ""
         passed = passed and "[qvm-entry] frame=-1 " in qvm_trace
@@ -578,6 +654,8 @@ def main() -> None:
               "swap_interval": args.swap_interval,
               "gc_frame_step": args.gc_frame_step, "gc_frame_budget_us": args.gc_frame_budget_us,
               "qvm_profile": args.qvm_profile, "profile_frame": args.profile_frame, "profile_min_ms": args.profile_min_ms,
+              "cache_profile_frame": args.cache_profile_frame,
+              "worker_profile": args.worker_profile,
               "qvm_log_sha256": sha(qvm_path) if args.qvm_profile and qvm_path.is_file() else None,
               "frame_timing": metrics, "main_thread_cycles": {key: float(value) for key, value in cpu_means.items() if key != "present_wall_ms"},
               "present_wall_ms": float(cpu_means["present_wall_ms"]) if cpu_means else None,

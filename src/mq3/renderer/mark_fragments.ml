@@ -55,7 +55,29 @@ struct Result
   /// Number of triangles tested while clipping projected marks.
   testedTriangles
 end struct
-/// Data record for `mq3.renderer.mark_fragments.GeometryCache`; groups `map`, `data`, `dataPointer`, `slots`, `faceVisits`, `faceSerial`, and 5 further fields.
+/// Optional reusable per-frame mark-projection counters. A geometry hit means
+/// every selected triangle came from retained cache data, without BSP decode.
+struct MarkTelemetry
+  /// Valid mark projections attempted during this frame.
+  projections
+  /// Sum of candidate BSP faces selected by those projections.
+  candidateSurfaces
+  /// Sum of retained or decoded triangle records considered for clipping.
+  triangleCandidates
+  /// Triangles actually passed to the polygon clipper.
+  testedTriangles
+  /// Geometry queries completed using retained triangles only.
+  geometryHits
+  /// Geometry queries that decoded at least one BSP face.
+  geometryMisses
+  /// Geometry hits served by an exactly matching ordered face batch.
+  batchHits
+  /// Reused per-face triangle arrays in assembled geometry queries.
+  faceHits
+  /// Per-face triangle arrays decoded in assembled geometry queries.
+  faceMisses
+end struct
+/// Data record for `mq3.renderer.mark_fragments.GeometryCache`; groups `map`, `data`, `dataPointer`, `slots`, `faceVisits`, `faceSerial`, and 6 further fields.
 struct GeometryCache
   /// Parsed BSP map used by geometry, visibility, or lighting operations.
   map
@@ -79,6 +101,8 @@ struct GeometryCache
   faceTriangleCount
   /// Whether the per-face triangle cache is used by mark queries.
   faceCacheEnabled
+  /// Optional reused frame counters; void during normal play.
+  telemetry
 end struct
 /// Data record for `mq3.renderer.mark_fragments.FaceBatch`; groups `faces`, `triangles`.
 struct FaceBatch
@@ -88,8 +112,25 @@ struct FaceBatch
   triangles
 end struct
 
-/// Constructs `mq3.renderer.mark_fragments.GeometryCache` with `map` = `void`, `data` = `void`, `dataPointer` = `0`, `slots` = `array(32,void)` and the supplied remaining values.
-function geometryCache() return GeometryCache(void,void,0,array(32,void),void,0,void,0,void,0,false) end function
+/// Constructs `mq3.renderer.mark_fragments.GeometryCache` with telemetry disabled.
+function geometryCache() return GeometryCache(void,void,0,array(32,void),void,0,void,0,void,0,false,void) end function
+/// Allocate one reusable counter record for opt-in mark-projection diagnostics.
+function enableTelemetry(cache)
+  if cache==void then return void end if
+  if cache.telemetry==void then cache.telemetry=MarkTelemetry(0,0,0,0,0,0,0,0,0) end if
+  return cache.telemetry
+end function
+/// Reset only diagnostics before a CGame draw frame; retain all geometry.
+function beginFrame(cache)
+  if cache==void or cache.telemetry==void then return void end if
+  stats=cache.telemetry;stats.projections=0;stats.candidateSurfaces=0;stats.triangleCandidates=0;stats.testedTriangles=0
+  stats.geometryHits=0;stats.geometryMisses=0;stats.batchHits=0;stats.faceHits=0;stats.faceMisses=0;return void
+end function
+/// Return the same mutable frame record, or void if telemetry is disabled.
+function frameStats(cache)
+  if cache==void then return void end if
+  return cache.telemetry
+end function
 
 // A moving impact can hit the same ordered set of static faces with different
 // clip planes. Keep only small batches. Projection bounds, clipping and output
@@ -109,9 +150,13 @@ function markTriangles(map,faces,cache)
     end if
     for each face in faces slot=(slot*31+face+1)%len(cache.slots) end for
     batch=cache.slots[slot]
-    if batch!=void and batch.faces==faces then return batch.triangles end if
+    if batch!=void and batch.faces==faces then
+      if cache.telemetry!=void then cache.telemetry.geometryHits=cache.telemetry.geometryHits+1;cache.telemetry.batchHits=cache.telemetry.batchHits+1 end if
+      return batch.triangles
+    end if
   end if
   if cache==void or not cache.faceCacheEnabled then
+    if cache!=void and cache.telemetry!=void then cache.telemetry.geometryMisses=cache.telemetry.geometryMisses+1 end if
     geometry=renderData.extractRetainedWithPatchError(map,faces,131072,renderData.DEFAULT_PATCH_ERROR)
     if geometry is error then return geometry end if
     triangles=geometry.triangles
@@ -140,22 +185,32 @@ function markTriangles(map,faces,cache)
   end if
   // Different impact bounds often produce overlapping ordered face lists.
   // Decode each immutable face once, then assemble the exact selected order.
-  parts=array(len(faces),void);total=0
+  parts=array(len(faces),void);total=0;decoded=false
   for index=0 to len(faces)-1
     face=faces[index]
-    if face<0 or face>=len(cache.faceTriangles) then return renderData.extractRetainedWithPatchError(map,[face],131072,renderData.DEFAULT_PATCH_ERROR) end if
+    if face<0 or face>=len(cache.faceTriangles) then
+      if cache.telemetry!=void then cache.telemetry.geometryMisses=cache.telemetry.geometryMisses+1 end if
+      return renderData.extractRetainedWithPatchError(map,[face],131072,renderData.DEFAULT_PATCH_ERROR)
+    end if
     duplicate=false
     if index>0 then for previous=0 to index-1 if faces[previous]==face then duplicate=true;break end if end for end if
     if duplicate then continue end if
     part=cache.faceTriangles[face]
     if part==void then
+      decoded=true;if cache.telemetry!=void then cache.telemetry.faceMisses=cache.telemetry.faceMisses+1 end if
       geometry=renderData.extractRetainedWithPatchError(map,[face],131072,renderData.DEFAULT_PATCH_ERROR)
       if geometry is error then return geometry end if
       part=geometry.triangles
       if cache.faceTriangleCount+len(part)<=MAX_CACHED_FACE_TRIANGLES then cache.faceTriangles[face]=part;cache.faceTriangleCount=cache.faceTriangleCount+len(part) end if
+    else
+      if cache.telemetry!=void then cache.telemetry.faceHits=cache.telemetry.faceHits+1 end if
     end if
     parts[index]=part;total=total+len(part)
   end for
+  if cache.telemetry!=void then
+    if decoded then cache.telemetry.geometryMisses=cache.telemetry.geometryMisses+1
+    else cache.telemetry.geometryHits=cache.telemetry.geometryHits+1 end if
+  end if
   if total>131072 then total=131072 end if
   triangles=array(total,void);offset=0
   for each part in parts
@@ -369,13 +424,16 @@ function projectWithCache(map,world,sourcePoints,projection,maxPoints,maxFragmen
   if map==void or world==void or sourcePoints==void or len(sourcePoints)<3 or projection==void or len(projection)!=3 then return fail("invalid projection input") end if
   if maxPoints<0 or maxFragments<0 or maxPoints>131072 or maxFragments>131072 then return fail("invalid output capacity") end if
   for each point in sourcePoints if point==void or len(point)!=3 then return fail("mark point needs three coordinates") end if end for
+  if cache!=void and cache.telemetry!=void then cache.telemetry.projections=cache.telemetry.projections+1 end if
   points=sourcePoints;if len(points)>MAX_VERTS_ON_POLY then points=slice(points,0,MAX_VERTS_ON_POLY) end if
   direction=normalize(projection);if direction==[0.0,0.0,0.0] then return Result([],[],0,0) end if
   bounds=projectionBounds(sourcePoints,projection,direction);planes=projectionPlanes(points,projection);faces=candidateFaces(map,world,bounds[0],bounds[1],direction,cache)
+  if cache!=void and cache.telemetry!=void then cache.telemetry.candidateSurfaces=cache.telemetry.candidateSurfaces+len(faces) end if
   // The clipper reads source positions without mutating them. Decode shared
   // mesh vertices once per face, as in the retained world renderer.
   triangles=markTriangles(map,faces,cache)
   if triangles is error then return triangles end if
+  if cache!=void and cache.telemetry!=void then cache.telemetry.triangleCandidates=cache.telemetry.triangleCandidates+len(triangles) end if
   outputPoints=lists.List.new();fragments=lists.List.new();tested=0
   previousFace=-1;kind=0;mins=bounds[0];maxs=bounds[1]
   for each triangle in triangles
@@ -404,5 +462,6 @@ function projectWithCache(map,world,sourcePoints,projection,maxPoints,maxFragmen
     fragments.add(Fragment(outputPoints.size,len(clipped)))
     for each point in clipped outputPoints.add(point) end for
   end for
+  if cache!=void and cache.telemetry!=void then cache.telemetry.testedTriangles=cache.telemetry.testedTriangles+tested end if
   return Result(outputPoints.toArray(),fragments.toArray(),len(faces),tested)
 end function

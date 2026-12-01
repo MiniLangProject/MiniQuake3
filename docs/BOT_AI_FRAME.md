@@ -4,7 +4,10 @@
 
 `src/mq3/client/local_server_worker.ml` runs the local server phase on one
 native worker: `BOTAI_START_FRAME`, fixed 50 ms `GAME_RUN_FRAME` ticks,
-productive snapshots, and the human `GAME_CLIENT_THINK`. The render thread
+the final productive snapshot, and the human `GAME_CLIENT_THINK`. Catch-up
+jobs can run up to four ticks, but publish only the final snapshot because
+the local host retains only its newest snapshot and Cgame cannot enter the
+shared VM runtime until the job is joined. The render thread
 records the new user command before Cgame prediction, finishes all Cgame/UI
 calls and prepares the 3D draw data, then submits one bounded job. It draws
 the prepared world and entities while the server runs, and joins the worker
@@ -12,6 +15,17 @@ before another Cgame/UI call or match shutdown. The game, Cgame and UI QVMs
 share a runtime and are never entered concurrently. Snapshots and game sounds
 created by the worker become available on the following client frame. Remote
 matches and demos keep their existing synchronous path.
+
+For focused diagnostics, `local_server_worker.setTiming(worker,true)` before
+`submit` adds QPC-backed millisecond timestamps to the existing result record:
+`queuedAt`, `startedAt`, `finishedAt`, `joinStartedAt`, and `joinedAt`.
+It also measures `botMs`, `serverTickMs`, `snapshotMs`, and `clientThinkMs`
+around the corresponding worker phases. Skipped phases report zero. Each
+measurement uses the native monotonic clock's millisecond resolution, so
+sub-millisecond work may also report zero.
+Timing is off by default and cannot change while a job is outstanding.
+`tests/local_server_worker_snapshot_batch_probe.ml` checks a three-tick Retail
+QVM job, final snapshot visibility, original Cgame draw, and timing toggling.
 
 The productive replay check is `python scripts/test_ingame_controls_render.py
 --published-compiler --data-root build/reference/retail-root --mode moving

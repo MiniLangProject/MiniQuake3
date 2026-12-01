@@ -15,15 +15,15 @@ def main():
     args = parser.parse_args()
     out = ROOT / "build/reference/cgame_collision_cache"
     out.mkdir(parents=True, exist_ok=True)
-    subprocess.run([sys.executable, ROOT / "scripts/build.py", "--source",
+    subprocess.run([sys.executable, ROOT / "scripts/build_release.py", "--source",
                     "tests/cgame_collision_cache_contracts.ml", "--output", "cgame_collision_cache_contracts.exe"],
                    cwd=ROOT, check=True)
     value = run([ROOT / "build/cgame_collision_cache_contracts.exe"], ROOT / "build", log=out / "contracts.log").strip()
-    if value != "PASS: 42 cgame collision-query memo contracts":
+    if value != "PASS: 50 cgame collision-query memo contracts":
         raise RuntimeError(value)
     (out / "result.json").write_text(json.dumps({
-        "passed": True, "contracts": 42,
-        "scope": "Independent fake-host cache contracts; Retail gate additionally compares every productive QVM query to the unchanged MiniLang reference service.",
+        "passed": True, "contracts": 50,
+        "scope": "Independent fake-host cache and opt-in per-frame telemetry contracts; Retail gate additionally compares every productive QVM query to the unchanged MiniLang reference service.",
         "sources": {str(path.relative_to(ROOT)).replace("\\", "/"): sha(path) for path in
                     [ROOT / "src/mq3/vm/cgame_collision_cache.ml", ROOT / "src/mq3/engine/local_qvm_match.ml",
                      ROOT / "tests/cgame_collision_cache_contracts.ml"]},

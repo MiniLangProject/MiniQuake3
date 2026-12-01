@@ -27,22 +27,22 @@ def main():
          f"/I{out}", harness, f"/Fe:{oracle}", "/link", "/Brepro"], out, msvc_env("x86"), out / "oracle-build.log")
     native = run([oracle], out, log=out / "oracle.log")
     subprocess.run(
-        [sys.executable, ROOT / "scripts/build.py", "--source", "tests/mark_fragments_oracle.ml",
+        [sys.executable, ROOT / "scripts/build_release.py", "--source", "tests/mark_fragments_oracle.ml",
          "--output", "mark_fragments_oracle.exe"], cwd=ROOT, check=True)
     mini = run([ROOT / "build/mark_fragments_oracle.exe"], ROOT / "build", log=out / "minilang.log")
     if native != mini:
         raise RuntimeError("mark-fragment mismatch\nC:\n" + native + "MiniLang:\n" + mini)
     subprocess.run(
-        [sys.executable, ROOT / "scripts/build.py", "--source", "tests/mark_fragments_contracts.ml",
+        [sys.executable, ROOT / "scripts/build_release.py", "--source", "tests/mark_fragments_contracts.ml",
          "--output", "mark_fragments_contracts.exe"], cwd=ROOT, check=True)
     value = run([ROOT / "build/mark_fragments_contracts.exe"], ROOT / "build").strip()
-    expected = "PASS: 33 mark-fragment contracts"
+    expected = "PASS: 37 mark-fragment contracts"
     if value != expected:
         raise RuntimeError(value)
-    print(f"PASS: {len(native.splitlines())} exact Baseq3 mark-fragment records + 33 contracts")
+    print(f"PASS: {len(native.splitlines())} exact Baseq3 mark-fragment records + 37 contracts")
     if args.pak:
         subprocess.run(
-            [sys.executable, ROOT / "scripts/build.py", "--source", "tests/mark_fragments_retail_probe.ml",
+            [sys.executable, ROOT / "scripts/build_release.py", "--source", "tests/mark_fragments_retail_probe.ml",
              "--output", "mark_fragments_retail_probe.exe"], cwd=ROOT, check=True)
         value = run([ROOT / "build/mark_fragments_retail_probe.exe", args.pak.resolve()], ROOT / "build").strip()
         if not value.startswith("PASS: retail q3dm1 mark fragments="):
@@ -50,7 +50,7 @@ def main():
         print(value)
     files = [original, harness, ROOT / "src/mq3/renderer/mark_fragments.ml",
              ROOT / "tests/mark_fragments_oracle.ml", ROOT / "tests/mark_fragments_contracts.ml"]
-    result = {"passed": True, "records": len(native.splitlines()), "contracts": 33,
+    result = {"passed": True, "records": len(native.splitlines()), "contracts": 37,
               "functions": ["R_ChopPolyBehindPlane", "R_AddMarkFragments", "R_BoxSurfaces_r", "R_MarkFragments"],
               "scope": "Exact clipping/fragment packing plus productive BSP surface discovery, face/grid filtering, allocation-free prism rejection before per-triangle clipping, bounded large-face geometry reuse, QVM ABI and retail q3dm1 projection.",
               "sources": {str(path.relative_to(ROOT)).replace("\\", "/"): sha(path) for path in files}}

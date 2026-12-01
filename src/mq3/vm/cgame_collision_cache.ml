@@ -31,7 +31,55 @@ struct Fifo
   /// Number of cache entries removed to make room for newer results.
   evictions
 end struct
-/// Memo record for vm.cgame_collision_cache, containing `enabled`, `world`, `map`, `mapData`, `mapDataPointer`, `checksum`, and 6 further fields.
+// Opt-in diagnostics retain one mutable record. beginFrame and frameStats do
+// not allocate; the normal syscall path pays only for a void check on bypasses.
+/// Per-frame CGame collision-query counters. Returned by `frameStats` as the
+/// same mutable object on every call; consume it before the next beginFrame.
+struct Telemetry
+  /// Trace-cache hit count captured at the start of the current frame.
+  traceHitStart
+  /// Trace-cache miss count captured at the start of the current frame.
+  traceMissStart
+  /// Trace-cache eviction count captured at the start of the current frame.
+  traceEvictionStart
+  /// Mark-cache hit count captured at the start of the current frame.
+  markHitStart
+  /// Mark-cache miss count captured at the start of the current frame.
+  markMissStart
+  /// Mark-cache eviction count captured at the start of the current frame.
+  markEvictionStart
+  /// Cache invalidation count captured at the start of the current frame.
+  invalidationStart
+  /// Trace hits since beginFrame, updated when frameStats is read.
+  traceHits
+  /// Eligible trace misses since beginFrame, updated when frameStats is read.
+  traceMisses
+  /// Trace evictions since beginFrame, updated when frameStats is read.
+  traceEvictions
+  /// Mark hits since beginFrame, updated when frameStats is read.
+  markHits
+  /// Eligible mark misses since beginFrame, updated when frameStats is read.
+  markMisses
+  /// Mark evictions since beginFrame, updated when frameStats is read.
+  markEvictions
+  /// World/map invalidations since beginFrame, updated when frameStats is read.
+  invalidations
+  /// Transformed or non-world trace calls that must execute the reference path.
+  traceBypassModel
+  /// Trace calls whose output aliases the QVM argument vector.
+  traceBypassAlias
+  /// Trace calls without a bindable collision world and BSP map.
+  traceBypassWorld
+  /// Mark calls with invalid source-point or output-capacity counts.
+  markBypassInvalid
+  /// Mark calls whose output aliases the QVM argument vector.
+  markBypassAlias
+  /// Mark calls without a bindable collision world and BSP map.
+  markBypassWorld
+  /// Mark outputs exceeding MAX_MARK_BYTES and therefore not retained.
+  markTooLarge
+end struct
+/// Memo record for vm.cgame_collision_cache, containing `enabled`, `world`, `map`, `mapData`, `mapDataPointer`, `checksum`, and 7 further fields.
 struct Memo
   /// Nonzero when the optional cache or subsystem is enabled.
   enabled
@@ -57,12 +105,42 @@ struct Memo
   marks
   /// Number of cache clears caused by changes to the input world or map.
   invalidations
+  /// Optional reusable per-frame query counters; void during normal play.
+  telemetry
 end struct
 /// Create `mq3.vm.cgame_collision_cache.Fifo` with table=maps.HashMap.withCapacity((capacity * 2)); keys=array(capacity, void); next=0; used=0; capacity=capacity; hits=0; misses=0; evictions=0.
 /// @param capacity Initial `capacity` field stored in the returned or constructed `mq3.vm.cgame_collision_cache.Fifo` record.
 function fifo(capacity) return Fifo(maps.HashMap.withCapacity(capacity*2),array(capacity,void),0,0,capacity,0,0,0) end function
-/// Create `mq3.vm.cgame_collision_cache.Memo` with enabled=true; world=void; map=void; mapData=void; 8 further fields.
-function create() return Memo(true,void,void,void,0,0,"",false,false,fifo(TRACE_CAPACITY),fifo(MARK_CAPACITY),0) end function
+/// Create `mq3.vm.cgame_collision_cache.Memo` with telemetry disabled.
+function create() return Memo(true,void,void,void,0,0,"",false,false,fifo(TRACE_CAPACITY),fifo(MARK_CAPACITY),0,void) end function
+/// Enable reusable per-frame query counters. Allocates once per memo.
+function enableTelemetry(memo)
+  if memo==void then return void end if
+  if memo.telemetry==void then
+    memo.telemetry=Telemetry(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+    beginFrame(memo)
+  end if
+  return memo.telemetry
+end function
+/// Start a CGame draw frame without allocating or clearing the query caches.
+function beginFrame(memo)
+  if memo==void or memo.telemetry==void then return void end if
+  stats=memo.telemetry
+  stats.traceHitStart=memo.traces.hits;stats.traceMissStart=memo.traces.misses;stats.traceEvictionStart=memo.traces.evictions
+  stats.markHitStart=memo.marks.hits;stats.markMissStart=memo.marks.misses;stats.markEvictionStart=memo.marks.evictions;stats.invalidationStart=memo.invalidations
+  stats.traceHits=0;stats.traceMisses=0;stats.traceEvictions=0;stats.markHits=0;stats.markMisses=0;stats.markEvictions=0;stats.invalidations=0
+  stats.traceBypassModel=0;stats.traceBypassAlias=0;stats.traceBypassWorld=0
+  stats.markBypassInvalid=0;stats.markBypassAlias=0;stats.markBypassWorld=0;stats.markTooLarge=0;return void
+end function
+/// Return the reusable frame counters, or void if telemetry is disabled.
+/// Reading the counters after each CGame draw does not allocate or alter QVM data.
+function frameStats(memo)
+  if memo==void or memo.telemetry==void then return void end if
+  stats=memo.telemetry
+  stats.traceHits=memo.traces.hits-stats.traceHitStart;stats.traceMisses=memo.traces.misses-stats.traceMissStart;stats.traceEvictions=memo.traces.evictions-stats.traceEvictionStart
+  stats.markHits=memo.marks.hits-stats.markHitStart;stats.markMisses=memo.marks.misses-stats.markMissStart;stats.markEvictions=memo.marks.evictions-stats.markEvictionStart;stats.invalidations=memo.invalidations-stats.invalidationStart
+  return stats
+end function
 /// Clear cgame collision cache in vm.cgame_collision_cache; updates `memo.invalidations`.
 ///
 /// Direct state writes: `memo.invalidations`.
@@ -131,14 +209,24 @@ end function
 /// @param vm Record exposing `data`.
 /// @param base Address passed as `address` to `mq3.vm.syscall_common.argument`.
 /// @param capsule Capsule passed as `capsule` to `mq3.vm.cgame_collision_cache.traceKey`.
-/// @param transformed Transformed used in `reference(context, vm, base, capsule, transformed)` and `(((memo == void) or not memo.enabled) or transformed)`.
+/// @param transformed Transformed traces use the reference service and are counted as a model bypass when telemetry is enabled.
 /// @param reference Reference used in `reference(context, vm, base, capsule, transformed)`.
 function trace(memo,context,vm,base,capsule,transformed,reference)
-  if memo==void or not memo.enabled or transformed or common.argument(vm,base,6)!=0 then return reference(context,vm,base,capsule,transformed) end if
+  if memo==void or not memo.enabled then return reference(context,vm,base,capsule,transformed) end if
+  if transformed or common.argument(vm,base,6)!=0 then
+    if memo.telemetry!=void then memo.telemetry.traceBypassModel=memo.telemetry.traceBypassModel+1 end if
+    return reference(context,vm,base,capsule,transformed)
+  end if
   // A legal output may overwrite the syscall argument vector itself. Such
   // calls retain the reference read/write order, without post-call captures.
-  if aliasesArguments(vm,base,1,56) then return reference(context,vm,base,capsule,transformed) end if
-  if not bind(memo,context) then return reference(context,vm,base,capsule,transformed) end if
+  if aliasesArguments(vm,base,1,56) then
+    if memo.telemetry!=void then memo.telemetry.traceBypassAlias=memo.telemetry.traceBypassAlias+1 end if
+    return reference(context,vm,base,capsule,transformed)
+  end if
+  if not bind(memo,context) then
+    if memo.telemetry!=void then memo.telemetry.traceBypassWorld=memo.telemetry.traceBypassWorld+1 end if
+    return reference(context,vm,base,capsule,transformed)
+  end if
   key=traceKey(vm,base,capsule,context.collisionWorld);stored=memo.traces.table.get(key)
   if stored!=void then
     // Validate each new output pointer, even when all numerical inputs match.
@@ -198,11 +286,25 @@ function markFragments(memo,context,vm,base,reference)
   count=common.argument(vm,base,1);maxPoints=common.argument(vm,base,4);maxFragments=common.argument(vm,base,6)
   // Invalid counts stay on the reference error path. Never turn a malformed
   // capacity into a cache lookup or allocate from unchecked VM values.
-  if count<3 or count>1024 or maxPoints<0 or maxPoints>131072 or maxFragments<0 or maxFragments>131072 then return reference(context,vm,base) end if
-  if aliasesArguments(vm,base,5,maxPoints*12) or aliasesArguments(vm,base,7,maxFragments*8) then return reference(context,vm,base) end if
-  if not bind(memo,context) then return reference(context,vm,base) end if
+  if count<3 or count>1024 or maxPoints<0 or maxPoints>131072 or maxFragments<0 or maxFragments>131072 then
+    if memo.telemetry!=void then memo.telemetry.markBypassInvalid=memo.telemetry.markBypassInvalid+1 end if
+    return reference(context,vm,base)
+  end if
+  if aliasesArguments(vm,base,5,maxPoints*12) or aliasesArguments(vm,base,7,maxFragments*8) then
+    if memo.telemetry!=void then memo.telemetry.markBypassAlias=memo.telemetry.markBypassAlias+1 end if
+    return reference(context,vm,base)
+  end if
+  if not bind(memo,context) then
+    if memo.telemetry!=void then memo.telemetry.markBypassWorld=memo.telemetry.markBypassWorld+1 end if
+    return reference(context,vm,base)
+  end if
   key=markKey(vm,base,count,maxPoints,maxFragments);stored=memo.marks.table.get(key)
   if stored!=void then result=publishMarks(vm,base,stored,maxPoints,maxFragments);memo.marks.hits=memo.marks.hits+1;return result end if
   memo.marks.misses=memo.marks.misses+1;result=reference(context,vm,base);if result is error then return result end if
-  stored=captureMarks(vm,base,result,maxPoints,maxFragments);if stored!=void then remember(memo.marks,key,stored) end if;return result
+  stored=captureMarks(vm,base,result,maxPoints,maxFragments)
+  if stored!=void then remember(memo.marks,key,stored)
+  else
+    if memo.telemetry!=void then memo.telemetry.markTooLarge=memo.telemetry.markTooLarge+1 end if
+  end if
+  return result
 end function
