@@ -23,9 +23,9 @@ def main():
     if native!=mini:raise RuntimeError('qagame public ABI mismatch\nC:\n'+native+'MiniLang:\n'+mini)
     subprocess.run([sys.executable,ROOT/'scripts/build.py','--source','tests/vm_syscall_qagame_contracts.ml','--output','vm_syscall_qagame_contracts.exe'],cwd=ROOT,check=True)
     value=run([ROOT/'build/vm_syscall_qagame_contracts.exe'],ROOT/'build',log=out/'contracts.log').strip()
-    if value!='PASS: 47 qagame-specific syscall contracts':raise RuntimeError(value)
+    if value!='PASS: 50 qagame-specific syscall contracts':raise RuntimeError(value)
     files=[server_source,harness,ROOT/'tests/vm_syscall_qagame_oracle.ml',ROOT/'src/mq3/vm/syscall_qagame.ml',ROOT/'tests/vm_syscall_qagame_contracts.ml']
-    report={'passed':True,'records':4,'contracts':47,
+    report={'passed':True,'records':4,'contracts':50,
       'scope':'qagame opcodes 15-23, 26-31, 34-42 and 45: game-data registration, client/control strings, server state, brush models, PVS/portals, entity links, bot slots, spawn tokens, file lists, debug polygons, real time, SnapVector and FS_Seek.',
       'oracle':'Original Baseq3 g_public.h compiled directly to freeze GAME_API_VERSION, ABI scalar/vector/qtime widths and every covered server-specific trap ordinal; all 24 cases are also required in unchanged sv_game.c.',
       'safety':'Argument vectors, masked VM pointers, vectors, strings, output spans, game-data strides/counts, callback availability and unsupported binary-structure traps are checked.',

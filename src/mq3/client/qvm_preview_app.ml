@@ -689,10 +689,40 @@ end function
 function stopLoading(screen,state,session,result)
   mapLoading.release(screen)
   if state!=void then match.shutdown(state) end if
-  window.shutdown()
+  if session==void then window.shutdown() end if
   if result is error then return result end if
   if session!=void then session.action="quit" end if
   return 0
+end function
+
+/// Preserve the live cvars and release match resources before returning a
+/// frame or renderer error to the desktop menu. The local server may still be
+/// updating this state, so join it before taking the settings snapshot.
+/// @param state Live match state whose settings must be captured before shutdown.
+/// @param session Desktop session to retain across menu re-entry, or void for a smoke run.
+/// @param serverWorker Local server worker to join before capture, if present.
+/// @param videoManager Cinematic texture manager to close.
+/// @param consoleBackgroundMedia Console background resource to release.
+/// @param consoleMedia Console font resource to release.
+/// @param hudCatalog QVM two-dimensional texture catalog to release.
+/// @param qvmCatalog QVM scene material catalog to release.
+/// @param worldCatalog BSP material catalog to release.
+/// @param skyCatalog Sky catalog to release, if still active.
+/// @param fogCatalog Fog catalog to release, if present.
+/// @param dlightCatalog Dynamic-light catalog to release, if present.
+/// @param flareCatalog Lens-flare catalog to release, if present.
+/// @param result Original frame or renderer error returned to the caller.
+function abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,result)
+  if serverWorker!=void then localServerWorker.join(serverWorker) end if
+  if session!=void then desktopSession.capture(state,session) end if
+  audioOutput.shutdown();qvmVideo.close(videoManager);releaseCinematics()
+  consoleBackground.release(consoleBackgroundMedia);baseMatchDisplay.release(consoleMedia)
+  qvm2d.release(hudCatalog);sceneBatch.release(qvmCatalog);worldBatch.releaseMaterials(worldCatalog)
+  playableSky.release(skyCatalog);playableFog.release(fogCatalog)
+  dynamicLights.release(dlightCatalog);flares.release(flareCatalog)
+  if session==void then window.shutdown() end if
+  match.shutdown(state)
+  return result
 end function
 
 /// Updates `session.videoWidth`, `session.videoHeight`, `session.action`, `session.videoRestart` during QVM preview app `runMatchWithLoading`.
@@ -732,6 +762,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   scriptIndexAt=window.milliseconds();loading=mapLoading.show(screen,"game media",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,state,session,loading) end if
   qvmCatalog=sceneMaterials.buildIndexed(archive,[],state.context.assets,state.context.assetKinds,QVM_TEXTURE_FIRST_SLOT,MAX_QVM_TEXTURE_SLOTS,state.context.shaderRemaps,scripts);if qvmCatalog is error then window.shutdown();match.shutdown(state);return qvmCatalog end if
   shadowVariable=cvar.get(state.context.cvars,"cg_shadows","1",cvar.ARCHIVE);lodScaleVariable=cvar.get(state.context.cvars,"r_lodscale","5",cvar.CHEAT);lodBiasVariable=cvar.get(state.context.cvars,"r_lodbias","0",cvar.ARCHIVE)
+  finishVariable=cvar.get(state.context.cvars,"r_finish","0",cvar.ARCHIVE)
   vertexLightingVariable=cvar.get(state.context.cvars,"r_vertexLight","0",cvar.ARCHIVE);activeVertexLighting=vertexLightingVariable.integer!=0
   preparedViews=prepareViews(state.context.renderViews,qvmCatalog,archive,state.context.modelAssets,state.context.assets,state.context.assetKinds,frameCache,state.context.lightGrid,videoManager,void,void,void,void,shadowVariable.integer,lodScaleVariable.value,lodBiasVariable.integer,mode,cosmeticBudget);if preparedViews is error then window.shutdown();match.shutdown(state);return preparedViews end if
   hudCatalog=qvm2d.buildIndexed(archive,state.context.renderQueue.commands,state.context.assets,state.context.assetKinds,QVM_2D_TEXTURE_FIRST_SLOT,MAX_QVM_2D_TEXTURE_SLOTS,SOURCE_WIDTH,SOURCE_HEIGHT,mode.width,mode.height,state.context.shaderRemaps,scripts);if hudCatalog is error then window.shutdown();match.shutdown(state);return hudCatalog end if
@@ -838,14 +869,14 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
     if source!=void then serverTime=startedAt end if
     demoTime=void
     if demoPlaying then demoTime=initialDemoTime+frameTiming.elapsed(realStart,startedAt) end if
-    begun=inputLatch.beginFrame(nativeInput.keys);if begun is error then window.shutdown();match.shutdown(state);return begun end if;window.poll()
+    begun=inputLatch.beginFrame(nativeInput.keys);if begun is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,begun) end if;window.poll()
     state.context.now=serverTime
-    plan=frameInput.prepare(frameState,serverTime,state.context.commandNumber,clientClock.state.connectionState,true,wasPaused,wasPaused);if plan is error then window.shutdown();match.shutdown(state);return plan end if;inputBridge.plan=plan
+    plan=frameInput.prepare(frameState,serverTime,state.context.commandNumber,clientClock.state.connectionState,true,wasPaused,wasPaused);if plan is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,plan) end if;inputBridge.plan=plan
     // Bounded smoke/performance runs must not depend on physical desktop
     // activity. Continue pumping Win32 lifecycle/close messages, but keep the
     // game commands and the UI's key/mouse callbacks neutral in this mode.
     if interactiveInput then
-      nativeInput.mouse=window.mouseDelta();nativeEvents=window.inputEvents(256);if nativeEvents is error then window.shutdown();match.shutdown(state);return nativeEvents end if;observed=observeNativeInputEvents(nativeInput,nativeEvents);if observed is error then window.shutdown();match.shutdown(state);return observed end if
+      nativeInput.mouse=window.mouseDelta();nativeEvents=window.inputEvents(256);if nativeEvents is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,nativeEvents) end if;observed=observeNativeInputEvents(nativeInput,nativeEvents);if observed is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,observed) end if
       eventNow=window.milliseconds()
       for each event in nativeEvents
         if demoPlaying and event.type==window.INPUT_KEY and event.value2!=0 and match.keyCatcher(state)==0 and ((event.value<128 and event.value!=96 and event.value!=126) or event.value==178) then
@@ -853,7 +884,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
         end if
         event.time=serverTime-frameTiming.elapsed(event.time,eventNow)
         if event.time<frameState.oldFrameTime then event.time=frameState.oldFrameTime end if
-        applied=applyInputEvent(inputBridge,state,event);if applied is error then window.shutdown();match.shutdown(state);return applied end if
+        applied=applyInputEvent(inputBridge,state,event);if applied is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,applied) end if
       end for
     else
       window.inputClear()
@@ -865,20 +896,20 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
       if session!=void then session.videoRestart=false end if
       changedMode=try(desktopVideo.apply(state.context.cvars,toggleFullscreen))
       if changedMode is error then
-        match.emitPrint(state.context,"Could not apply video settings.\n")
+        return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,changedMode)
       else
         // apply creates a new GL context; every static texture slot must be
         // restored even if the picmip value did not change.
-        uploaded=worldBatch.uploadMaterials(worldCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
-        uploaded=sceneBatch.upload(qvmCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
-        uploaded=qvm2d.upload(hudCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
-        uploaded=consoleBackground.upload(consoleBackgroundMedia);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
-        uploaded=baseMatchDisplay.upload(consoleMedia);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
-        if skyCatalog!=void then uploaded=playableSky.upload(skyCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if end if
-        if fogCatalog!=void then uploaded=playableFog.upload(fogCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if end if
-        if dlightCatalog!=void then uploaded=dynamicLights.upload(dlightCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if end if
-        if flareCatalog!=void then uploaded=flares.upload(flareCatalog);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if end if
-        uploaded=uploadLightmaps(map);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if
+        uploaded=worldBatch.uploadMaterials(worldCatalog);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if
+        uploaded=sceneBatch.upload(qvmCatalog);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if
+        uploaded=qvm2d.upload(hudCatalog);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if
+        uploaded=consoleBackground.upload(consoleBackgroundMedia);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if
+        uploaded=baseMatchDisplay.upload(consoleMedia);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if
+        if skyCatalog!=void then uploaded=playableSky.upload(skyCatalog);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if end if
+        if fogCatalog!=void then uploaded=playableFog.upload(fogCatalog);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if end if
+        if dlightCatalog!=void then uploaded=dynamicLights.upload(dlightCatalog);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if end if
+        if flareCatalog!=void then uploaded=flares.upload(flareCatalog);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if end if
+        uploaded=uploadLightmaps(map);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if
         window.setTitle(fpsTitle.initialTitle(titleState))
         mode=changedMode;worldConfig.width=mode.width;worldConfig.height=mode.height
         patchError=subdivisionsVariable.value;if patchError<1.0 then patchError=1.0 end if;if patchError>64.0 then patchError=64.0 end if
@@ -887,15 +918,15 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
         if patchError!=worldConfig.patchError or nextVertexLighting!=activeVertexLighting then
           rebuiltCache=worldCache
           if patchError!=worldConfig.patchError then
-            rebuiltCache=worldSelection.buildCacheForPatches(map,patchError,true);if rebuiltCache is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return rebuiltCache end if
-            configured=worldSelection.setIndexedCulling(rebuiltCache,scripts[0]);if configured is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return configured end if
+            rebuiltCache=worldSelection.buildCacheForPatches(map,patchError,true);if rebuiltCache is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,rebuiltCache) end if
+            configured=worldSelection.setIndexedCulling(rebuiltCache,scripts[0]);if configured is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,configured) end if
           end if
           worldConfig.patchError=patchError;worldConfig.triangleBudget=rebuiltCache.totalTriangleCount
           worldSelection.setView(worldConfig,view.refdef)
-          rebuiltSelected=worldSelection.prepareCached(rebuiltCache,selectionCamera(view),worldConfig);if rebuiltSelected is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return rebuiltSelected end if
-          rebuiltRetained=retainedWorld.createWithLighting(rebuiltCache,worldCatalog,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,nextVertexLighting);if rebuiltRetained is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return rebuiltRetained end if
+          rebuiltSelected=worldSelection.prepareCached(rebuiltCache,selectionCamera(view),worldConfig);if rebuiltSelected is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,rebuiltSelected) end if
+          rebuiltRetained=retainedWorld.createWithLighting(rebuiltCache,worldCatalog,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,nextVertexLighting);if rebuiltRetained is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,rebuiltRetained) end if
           worldCache=rebuiltCache;selected=rebuiltSelected;retainedWorldCache=rebuiltRetained;activeVertexLighting=nextVertexLighting;portalCache=portalPass.worldBatchCache()
-          worldPrepared=retainedWorld.select(retainedWorldCache,selected);if worldPrepared is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return worldPrepared end if
+          worldPrepared=retainedWorld.select(retainedWorldCache,selected);if worldPrepared is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,worldPrepared) end if
           selectedFaces=selected.selection.faceIndexes
           print "QVM graphics rebuild: subdivisions="+str(patchError)+" vertexLighting="+str(activeVertexLighting)
         end if
@@ -906,7 +937,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
     paused=source==void and pauseRequest.integer!=0
     if paused!=wasPaused then
       if paused then serverTime=hostTime end if
-      plan=frameInput.prepare(frameState,serverTime,state.context.commandNumber,clientClock.state.connectionState,true,paused,paused);if plan is error then window.shutdown();match.shutdown(state);return plan end if;inputBridge.plan=plan
+      plan=frameInput.prepare(frameState,serverTime,state.context.commandNumber,clientClock.state.connectionState,true,paused,paused);if plan is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,plan) end if;inputBridge.plan=plan
       cgameClock.setPaused(clientClock,paused,paused,true)
     end if
     wasPaused=paused;hostTime=serverTime
@@ -924,11 +955,11 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
     // The game VM consumes them after Cgame has prepared the render packet.
     cmdTime=serverTime
     if source!=void then cmdTime=frameInput.commandTime(frameState,clientClock.state.serverTime,clientClock.state.connectionState==8) end if
-    created=frameInput.finish(frameState,plan,cmdTime,match.cgameUserCmdValue(state),match.cgameSensitivity(state),match.keyCatcher(state),match.anyKeyDown(state));if created is error then window.shutdown();match.shutdown(state);return created end if
+    created=frameInput.finish(frameState,plan,cmdTime,match.cgameUserCmdValue(state),match.cgameSensitivity(state),match.keyCatcher(state),match.anyKeyDown(state));if created is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,created) end if
     if source==void then
       // Prediction sees this command now; the game VM consumes it in the
       // worker after Cgame has finished preparing this frame's render data.
-      if created!=void then recorded=match.recordLocalUsercmd(state.context,0,created);if recorded is error then window.shutdown();match.shutdown(state);return recorded end if end if
+      if created!=void then recorded=match.recordLocalUsercmd(state.context,0,created);if recorded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,recorded) end if end if
     else if not demoPlaying then
       sent=try(sendStreamFrame(state,source,created,serverTime));if sent is error then streamFailure=sent;break end if
     end if
@@ -938,65 +969,71 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
     // Original SCR_DrawScreenField suppresses the game beneath fullscreen UI
     // (Setup/Controls), but keeps it behind the translucent ingame menu.
     uiFullscreen=false
-    if uiSession.active(ui) then uiFullscreen=localQvmUi.fullscreen(state);if uiFullscreen is error then window.shutdown();match.shutdown(state);return uiFullscreen end if end if
+    if uiSession.active(ui) then uiFullscreen=localQvmUi.fullscreen(state);if uiFullscreen is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uiFullscreen) end if end if
     if uiFullscreen then
-      reset=match.beginRendererFrame(state);if reset is error then window.shutdown();match.shutdown(state);return reset end if
+      reset=match.beginRendererFrame(state);if reset is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,reset) end if
     else
-      drawnFrame=drawFrame(state,clientClock,serverTime,demoTime,source==void);if drawnFrame is error then window.shutdown();match.shutdown(state);return drawnFrame end if
+      drawnFrame=drawFrame(state,clientClock,serverTime,demoTime,source==void);if drawnFrame is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,drawnFrame) end if
       gameView=largestView(state.context.renderViews);if gameView!=void then view=gameView end if
     end if
     afterCgame=window.milliseconds();cgameMs=cgameMs+afterCgame-afterGame
-    uiFrame=refreshUiFrame(ui,uiTime);if uiFrame is error then window.shutdown();match.shutdown(state);return uiFrame end if
+    uiFrame=refreshUiFrame(ui,uiTime);if uiFrame is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uiFrame) end if
     quitRequested=requestedQuit(state);state.context.console=[];if quitRequested then break end if
-    cinematicSamples=collectCinematicAudio(state,audio);if cinematicSamples is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return cinematicSamples end if
+    cinematicSamples=collectCinematicAudio(state,audio);if cinematicSamples is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,cinematicSamples) end if
     afterSimulation=window.milliseconds();uiMs=uiMs+afterSimulation-afterCgame;simulationMs=simulationMs+afterSimulation-startedAt
     cosmeticPolyBudget.beginFrame(cosmeticBudget)
-    preparedViews=prepareViews(state.context.renderViews,qvmCatalog,archive,state.context.modelAssets,state.context.assets,state.context.assetKinds,frameCache,state.context.lightGrid,videoManager,preparedViews,pipelineProfile,fogCatalog,dlightCatalog,shadowVariable.integer,lodScaleVariable.value,lodBiasVariable.integer,mode,cosmeticBudget);if preparedViews is error then window.shutdown();match.shutdown(state);return preparedViews end if
+    preparedViews=prepareViews(state.context.renderViews,qvmCatalog,archive,state.context.modelAssets,state.context.assets,state.context.assetKinds,frameCache,state.context.lightGrid,videoManager,preparedViews,pipelineProfile,fogCatalog,dlightCatalog,shadowVariable.integer,lodScaleVariable.value,lodBiasVariable.integer,mode,cosmeticBudget);if preparedViews is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,preparedViews) end if
     preparedPortals=void
     if not uiFullscreen then
       worldStartedAt=window.milliseconds();worldSelection.setView(worldConfig,view.refdef)
       worldConfig.lodCurveError=lodCurveError.value
-      nextWorld=worldSelection.prepareCachedRetained(worldCache,selectionCamera(view),worldConfig,selected);if nextWorld is error then window.shutdown();match.shutdown(state);return nextWorld end if
+      nextWorld=worldSelection.prepareCachedRetained(worldCache,selectionCamera(view),worldConfig,selected);if nextWorld is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,nextWorld) end if
       worldSelectMs=worldSelectMs+window.milliseconds()-worldStartedAt
       if not worldSelection.sameFaces(selectedFaces,nextWorld.selection.faceIndexes) then
-        rebuildStartedAt=window.milliseconds();worldPrepared=retainedWorld.select(retainedWorldCache,nextWorld);if worldPrepared is error then window.shutdown();match.shutdown(state);return worldPrepared end if
+        rebuildStartedAt=window.milliseconds();worldPrepared=retainedWorld.select(retainedWorldCache,nextWorld);if worldPrepared is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,worldPrepared) end if
         worldRebuildMs=worldRebuildMs+window.milliseconds()-rebuildStartedAt;worldRebuildCount=worldRebuildCount+1
         selectedFaces=nextWorld.selection.faceIndexes
       end if
       selected=nextWorld;portalsStartedAt=window.milliseconds()
-      preparedPortals=preparePortals(preparedViews,selected.renderData,portalCache,worldCatalog,qvmCatalog,archive,state.context.modelAssets,state.context.assets,state.context.assetKinds,frameCache,state.context.lightGrid,videoManager,worldCache,worldConfig,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,shadowVariable.integer,lodScaleVariable.value,lodBiasVariable.integer,activeVertexLighting,cosmeticBudget);if preparedPortals is error then window.shutdown();match.shutdown(state);return preparedPortals end if
+      preparedPortals=preparePortals(preparedViews,selected.renderData,portalCache,worldCatalog,qvmCatalog,archive,state.context.modelAssets,state.context.assets,state.context.assetKinds,frameCache,state.context.lightGrid,videoManager,worldCache,worldConfig,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,shadowVariable.integer,lodScaleVariable.value,lodBiasVariable.integer,activeVertexLighting,cosmeticBudget);if preparedPortals is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,preparedPortals) end if
       portalPrepareMs=portalPrepareMs+window.milliseconds()-portalsStartedAt
     end if
     afterGeometry=window.milliseconds();geometryMs=geometryMs+afterGeometry-afterSimulation
-    refreshedHud=qvm2d.refresh(hudCatalog,state.context.renderQueue.commands,state.context.assets,state.context.assetKinds,SOURCE_WIDTH,SOURCE_HEIGHT,mode.width,mode.height);if refreshedHud is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return refreshedHud end if
-    if len(hudCatalog.textures)>uploadedHudTextures then uploaded=qvm2d.uploadFrom(hudCatalog,uploadedHudTextures);if uploaded is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return uploaded end if;uploadedHudTextures=uploaded end if
+    refreshedHud=qvm2d.refresh(hudCatalog,state.context.renderQueue.commands,state.context.assets,state.context.assetKinds,SOURCE_WIDTH,SOURCE_HEIGHT,mode.width,mode.height);if refreshedHud is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,refreshedHud) end if
+    if len(hudCatalog.textures)>uploadedHudTextures then uploaded=qvm2d.uploadFrom(hudCatalog,uploadedHudTextures);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if;uploadedHudTextures=uploaded end if
     afterHud=window.milliseconds();hudMs=hudMs+afterHud-afterGeometry
-    boundVideo=qvmVideo.bindCatalog(videoManager,hudCatalog,uiTime);if boundVideo is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return boundVideo end if
+    boundVideo=qvmVideo.bindCatalog(videoManager,hudCatalog,uiTime);if boundVideo is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,boundVideo) end if
     afterVideoBind=window.milliseconds();videoBindMs=videoBindMs+afterVideoBind-afterHud
-    if len(state.context.assets)!=soundAssetCount then synced=qvmSoundAssets.sync(soundCatalog,state.context.assets,state.context.assetKinds);if synced is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return synced end if;soundAssetCount=len(state.context.assets) end if
-    applied=qvmPlayback.apply(audio,state.context.soundCommands);if applied is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return applied end if
+    if len(state.context.assets)!=soundAssetCount then synced=qvmSoundAssets.sync(soundCatalog,state.context.assets,state.context.assetKinds);if synced is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,synced) end if;soundAssetCount=len(state.context.assets) end if
+    applied=qvmPlayback.apply(audio,state.context.soundCommands);if applied is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,applied) end if
     appliedSoundCount=len(state.context.soundCommands)
     afterSoundApply=window.milliseconds();soundApplyMs=soundApplyMs+afterSoundApply-afterVideoBind
-    if qvmCatalog.nextTextureSlot>uploadedSceneSlot then uploaded=worldBatch.uploadMaterialsFrom(qvmCatalog,uploadedSceneSlot);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if;uploadedSceneSlot=qvmCatalog.nextTextureSlot end if
-    videoUploads=qvmVideo.update(videoManager,uiTime);if videoUploads is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return videoUploads end if
-    for each videoUpload in videoUploads if not window.uploadTextureNoMip(videoUpload.slot,videoUpload.pixels,videoUpload.width,videoUpload.height) then audioOutput.shutdown();window.shutdown();match.shutdown(state);return fail("could not upload shader cinematic frame") end if end for
+    if qvmCatalog.nextTextureSlot>uploadedSceneSlot then uploaded=worldBatch.uploadMaterialsFrom(qvmCatalog,uploadedSceneSlot);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if;uploadedSceneSlot=qvmCatalog.nextTextureSlot end if
+    videoUploads=qvmVideo.update(videoManager,uiTime);if videoUploads is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,videoUploads) end if
+    for each videoUpload in videoUploads if not window.uploadTextureNoMip(videoUpload.slot,videoUpload.pixels,videoUpload.width,videoUpload.height) then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,fail("could not upload shader cinematic frame")) end if end for
     afterBatch=window.milliseconds();textureUploadMs=textureUploadMs+afterBatch-afterSoundApply;batchMs=batchMs+afterBatch-afterGeometry
     if serverWorker!=void and (steps>0 or created!=void or not paused and state.game.botEnable!=0) then
       queued=localServerWorker.submit(serverWorker,state,serverTime,simulationTime,steps,created!=void,not paused)
-      if queued is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return queued end if
+      if queued is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,queued) end if
     end if
     window.beginFrame(0,0,0)
+    // Retail RB_BeginDrawingView applies r_finish once before drawing the view.
+    // The cvar record stays live when ui.qvm changes the option at runtime.
+    if finishVariable.integer==1 and not window.finishGpu() then
+      if serverWorker!=void then localServerWorker.join(serverWorker) end if
+      return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,fail("could not finish OpenGL frame"))
+    end if
     preparedViewIndex=0
     for each preparedView in preparedViews
       window.clearDepth(0.0)
       preparedPortal=void;if preparedPortals!=void then preparedPortal=preparedPortals[preparedViewIndex] end if
       if preparedPortal!=void then
         if (preparedPortal.plan.refdef.flags&1)==0 then
-          if skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedPortal.plan.refdef.viewaxis,preparedPortal.target.area,preparedPortal.plan.refdef.time);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if end if
-          worldStartedAt=window.milliseconds();drawn=worldBatch.drawMaterialsLitViewport(preparedPortal.world,preparedPortal.target.projection,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.target.area);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if;worldDrawMs=worldDrawMs+window.milliseconds()-worldStartedAt
+          if skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedPortal.plan.refdef.viewaxis,preparedPortal.target.area,preparedPortal.plan.refdef.time);if drawn is error then print "MiniQuake3: sky rendering disabled for this match: "+drawn.message;playableSky.release(skyCatalog);skyCatalog=void end if end if
+          worldStartedAt=window.milliseconds();drawn=worldBatch.drawMaterialsLitViewport(preparedPortal.world,preparedPortal.target.projection,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.target.area);if drawn is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,drawn) end if;worldDrawMs=worldDrawMs+window.milliseconds()-worldStartedAt
         end if
-        sceneStartedAt=window.milliseconds();drawn=sceneBatch.drawLitViewportShadows(preparedPortal.batch,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.plan.view.mirror);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if;sceneDrawMs=sceneDrawMs+window.milliseconds()-sceneStartedAt
-        drawn=flares.drawViewport(flareCatalog,fogCatalog,preparedPortal.source.scene.dlights,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedViewIndex*2);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
+        sceneStartedAt=window.milliseconds();drawn=sceneBatch.drawLitViewportShadows(preparedPortal.batch,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedPortal.source.scene.dlights,preparedPortal.plan.view.mirror);if drawn is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,drawn) end if;sceneDrawMs=sceneDrawMs+window.milliseconds()-sceneStartedAt
+        drawn=flares.drawViewport(flareCatalog,fogCatalog,preparedPortal.source.scene.dlights,preparedPortal.target.projection,preparedPortal.target.area,preparedPortal.plan.refdef.time,preparedViewIndex*2);if drawn is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,drawn) end if
         // Match RB_BeginDrawingView: retain portal color, reset depth, then
         // let the main portal surface mask the recursive image.
         window.clearDepth(0.0)
@@ -1005,24 +1042,24 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
         // A fullscreen software sky would erase the retained recursive color.
         // With a portal, draw it at far depth after the portal/main world so
         // the depth-writing portal surface masks it like the original sky.
-        if preparedPortal==void and skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedView.source.refdef.viewaxis,preparedView.target.area,preparedView.source.refdef.time);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if end if
-        worldStartedAt=window.milliseconds();drawn=worldBatch.drawMaterialsLitViewport(worldPrepared,preparedView.target.projection,preparedView.source.refdef.time,preparedView.source.scene.dlights,preparedView.target.area);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if;worldDrawMs=worldDrawMs+window.milliseconds()-worldStartedAt
-        if preparedPortal!=void and skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedView.source.refdef.viewaxis,preparedView.target.area,preparedView.source.refdef.time);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if end if
+        if preparedPortal==void and skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedView.source.refdef.viewaxis,preparedView.target.area,preparedView.source.refdef.time);if drawn is error then print "MiniQuake3: sky rendering disabled for this match: "+drawn.message;playableSky.release(skyCatalog);skyCatalog=void end if end if
+        worldStartedAt=window.milliseconds();drawn=worldBatch.drawMaterialsLitViewport(worldPrepared,preparedView.target.projection,preparedView.source.refdef.time,preparedView.source.scene.dlights,preparedView.target.area);if drawn is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,drawn) end if;worldDrawMs=worldDrawMs+window.milliseconds()-worldStartedAt
+        if preparedPortal!=void and skyCatalog!=void then drawn=playableSky.drawViewport(skyCatalog,preparedView.source.refdef.viewaxis,preparedView.target.area,preparedView.source.refdef.time);if drawn is error then print "MiniQuake3: sky rendering disabled for this match: "+drawn.message;playableSky.release(skyCatalog);skyCatalog=void end if end if
       end if
-      sceneStartedAt=window.milliseconds();drawn=sceneBatch.drawLitViewportShadows(preparedView.batch,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedView.source.scene.dlights,false);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if;sceneDrawMs=sceneDrawMs+window.milliseconds()-sceneStartedAt
-      drawn=flares.drawViewport(flareCatalog,fogCatalog,preparedView.source.scene.dlights,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedViewIndex*2+1);if drawn is error then localServerWorker.join(serverWorker);window.shutdown();match.shutdown(state);return drawn end if
+      sceneStartedAt=window.milliseconds();drawn=sceneBatch.drawLitViewportShadows(preparedView.batch,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedView.source.scene.dlights,false);if drawn is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,drawn) end if;sceneDrawMs=sceneDrawMs+window.milliseconds()-sceneStartedAt
+      drawn=flares.drawViewport(flareCatalog,fogCatalog,preparedView.source.scene.dlights,preparedView.target.projection,preparedView.target.area,preparedView.source.refdef.time,preparedViewIndex*2+1);if drawn is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,drawn) end if
       preparedViewIndex=preparedViewIndex+1
     end for
     draw3dMs=draw3dMs+window.milliseconds()-afterBatch
     if serverWorker!=void then
       waitStartedAt=window.milliseconds()
-      completed=localServerWorker.join(serverWorker);if completed is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return completed end if
+      completed=localServerWorker.join(serverWorker);if completed is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,completed) end if
       workerWaitMs=workerWaitMs+window.milliseconds()-waitStartedAt
       if completed!=void then
         simulationTime=completed.simulationTime;simulationTicks=simulationTicks+completed.ticks
         if completed.snapshotNumber>=0 then
           published=cgameClock.publishSnapshot(clientClock,completed.snapshotNumber,completed.snapshotServerTime,0)
-          if published is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return published end if
+          if published is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,published) end if
         end if
         if appliedSoundCount<len(state.context.soundCommands) then
           for index=appliedSoundCount to len(state.context.soundCommands)-1 pendingGameSounds=pendingGameSounds+[state.context.soundCommands[index]] end for
@@ -1030,21 +1067,21 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
       end if
     end if
     overlayStartedAt=window.milliseconds()
-    if not uiFullscreen then cinematicDraws=drawCinematics(state,mode);if cinematicDraws is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return cinematicDraws end if end if
+    if not uiFullscreen then cinematicDraws=drawCinematics(state,mode);if cinematicDraws is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,cinematicDraws) end if end if
     hudTime=view.refdef.time;if uiSession.active(ui) then hudTime=uiTime end if
-    drawn=qvm2d.draw(hudCatalog,hudTime);if drawn is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return drawn end if
-    drawn=drawProductiveConsole(consoleMedia,consoleBackgroundMedia,state,mode.width,mode.height,uiTime);if drawn is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return drawn end if
+    drawn=qvm2d.draw(hudCatalog,hudTime);if drawn is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,drawn) end if
+    drawn=drawProductiveConsole(consoleMedia,consoleBackgroundMedia,state,mode.width,mode.height,uiTime);if drawn is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,drawn) end if
     overlayMs=overlayMs+window.milliseconds()-overlayStartedAt
     window.present();renderMs=renderMs+window.milliseconds()-afterBatch;frames=frames+1
     audioStartedAt=window.milliseconds();audioChunks=0
     while audioChunks<3 and audioOutput.canSubmit()
-      chunk=qvmPlayback.renderFast(audio);if chunk is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return chunk end if;samples=chunk.samples
-      accepted=audioOutput.submit(samples);if accepted is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return accepted end if;if not accepted then break end if;audioChunks=audioChunks+1
+      chunk=qvmPlayback.renderFast(audio);if chunk is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,chunk) end if;samples=chunk.samples
+      accepted=audioOutput.submit(samples);if accepted is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,accepted) end if;if not accepted then break end if;audioChunks=audioChunks+1
     end while
     audioMs=audioMs+window.milliseconds()-audioStartedAt;elapsedFrameMs=window.milliseconds()-startedAt;totalMs=totalMs+elapsedFrameMs
     if elapsedFrameMs>maximumFrameMs then maximumFrameMs=elapsedFrameMs end if
     frameTiming.record(frameHistogram,elapsedFrameMs)
-    nextTitle=fpsTitle.frame(titleState,window.milliseconds());if nextTitle is error then window.shutdown();match.shutdown(state);return nextTitle end if;if nextTitle!=void then window.setTitle(nextTitle) end if
+    nextTitle=fpsTitle.frame(titleState,window.milliseconds());if nextTitle is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,nextTitle) end if;if nextTitle!=void then window.setTitle(nextTitle) end if
     // The uncapped original frame loop has a 1 ms minimum, not an extra
     // millisecond after every completed frame. Yield only if work was faster.
     if elapsedFrameMs<1 then time.sleep(1-elapsedFrameMs) end if

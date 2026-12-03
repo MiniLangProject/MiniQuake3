@@ -442,7 +442,7 @@ function parse(state,name)
       command=lower(token)
       if command=="skyparms" then
         values=restOfLine(state)
-        if len(values)>=2 then shader.cloudHeight=number(values[1]);if shader.cloudHeight==0.0 then shader.cloudHeight=512.0 end if end if
+        if len(values)>=2 then shader.cloudHeight=number(values[1]);if not (shader.cloudHeight>0.0 and shader.cloudHeight<=32768.0) then shader.cloudHeight=512.0 end if end if
       else if strings.startsWith(command,"qer") or strings.startsWith(command,"q3map") or command=="tesssize" or command=="cloudparms" or command=="lightning" then skipLine(state)
       else if command=="surfaceparm" then value=parser.parseExt(state,false);if value!="" then shader.surfaceParms=shader.surfaceParms+[lower(value)] end if
       else if command=="nomipmaps" then shader.noMipMaps=true;shader.noPicMip=true

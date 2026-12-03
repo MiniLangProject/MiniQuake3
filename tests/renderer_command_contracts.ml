@@ -42,6 +42,8 @@ function main(args)
   q3=commands.create(void,void);q3.used=commands.MAX_RENDER_COMMANDS-commands.END_COMMAND_BYTES-commands.DRAW_BUFFER_BYTES
   count=count+req(commands.drawBuffer(q3,1),"last fitting allocation")
   count=count+req(not commands.swapBuffers(q3) and len(q3.commands)==1,"ordinary overflow drops command")
+  count=count+req(q3.dropped==1 and try(commands.snapshot(q3)) is error,"overflow rejects incomplete frame at snapshot")
+  count=count+req(try(commands.execute(commands.backend(void),q3)) is error,"overflow cannot execute an incomplete frame")
   count=count+req(try(commands.allocate(q3,commands.MAX_RENDER_COMMANDS)) is error,"oversized allocation is fatal")
   count=count+req(try(commands.allocate(q3,0)) is error,"zero allocation rejected")
   q3.registered=false
@@ -51,6 +53,8 @@ function main(args)
   count=count+req(try(commands.execute(commands.backend(void),bad)) is error,"unknown backend command rejected")
   commands.reset(q)
   count=count+req(q.used==0 and q.commands==[],"queue reset")
+  commands.reset(q3)
+  count=count+req(q3.dropped==0 and commands.snapshot(q3)==[],"frame reset clears overflow state")
   fast=commands.createFast(void,void,2)
   for index=0 to 99 commands.stretchPic(fast,index,0,1,1,0,0,1,1,index) end for
   count=count+req(commands.count(fast)==100 and fast.commands==[],"fast queue accumulates without per-command array materialization")

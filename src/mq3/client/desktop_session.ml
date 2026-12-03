@@ -373,10 +373,14 @@ function attach(state,session)
   for each option in playerDefaults cvar.get(context.cvars,option[0],option[1],cvar.ARCHIVE|cvar.USERINFO) end for
   cvar.set(context.cvars,"cl_paused","0")
   if session.transitionCommands!="" then
-    commands.addText(commandState,session.transitionCommands);session.transitionCommands=""
+    // Keep this tail until the menu actually executes it. A boot error after
+    // attach must not discard a cinematic nextmap or a pending mod command.
+    commands.addText(commandState,session.transitionCommands)
   end if
   session.savedBindings=context.cgameKeys.bindingSerial
-  session.settings=void
+  // Keep the last complete snapshot until capture replaces it. If this host
+  // fails before the normal handoff, the next menu can still boot with the
+  // user's video mode, bindings and progress instead of default cvars.
   session.persistence.fullyInitialized=true
   return true
 end function

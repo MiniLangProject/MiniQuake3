@@ -535,15 +535,17 @@ static void hardwareSetAnisotropy(int requested) {
     mq_glActiveTexture((GLenum)previousActive);
 }
 
-static void hardwareUploadTexture(int slot) {
+static int hardwareUploadTexture(int slot) {
     playableTexture *texture = &textures[slot];
     int level;
     GLint previousActive;
     GLint previousBinding;
     GLint internalFormat = hardwareTextureBits == 16 ? MQ_GL_RGBA4 :
         hardwareTextureBits == 32 ? MQ_GL_RGBA8 : GL_RGBA;
-    if (!hardwareRenderer || !texture->pixels) return;
+    if (!hardwareRenderer) return 1;
+    if (!texture->pixels) return 0;
     if (!hardwareTextures[slot]) mq_glGenTextures(1, &hardwareTextures[slot]);
+    if (!hardwareTextures[slot]) return 0;
     mq_glGetIntegerv(MQ_GL_ACTIVE_TEXTURE, &previousActive);
     mq_glActiveTexture(MQ_GL_TEXTURE0);
     mq_glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousBinding);
@@ -555,10 +557,16 @@ static void hardwareUploadTexture(int slot) {
         mq_glTexImage2D(GL_TEXTURE_2D, level, internalFormat, texture->mipWidths[level-1],
             texture->mipHeights[level-1], 0, GL_BGRA_EXT, GL_UNSIGNED_BYTE, texture->mipPixels[level-1]);
     hardwareTextureFilters(texture);
+    level = mq_glGetError() == GL_NO_ERROR;
     /* A lazy upload requested while configuring TMU1 must not overwrite the
      * base texture already bound on TMU0. Public uploads are state-neutral too. */
     mq_glBindTexture(GL_TEXTURE_2D, (GLuint)previousBinding);
     mq_glActiveTexture((GLenum)previousActive);
+    if (!level) {
+        mq_glDeleteTextures(1, &hardwareTextures[slot]);
+        hardwareTextures[slot] = 0;
+    }
+    return level;
 }
 static void hardwareTextureUnit(GLenum unit, int slot) {
     mq_glActiveTexture(unit);

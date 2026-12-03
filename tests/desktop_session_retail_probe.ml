@@ -19,16 +19,20 @@ function main(args)
   if len(args)!=3 then print "usage: desktop_session_retail_probe <baseq3> <qvms> <empty-config-directory>";return 2 end if
   archive=pk3.openStandard(args[0]);qvms=args[1];dataRoot=args[2]
   original=desktop.create(dataRoot)
+  original.transitionCommands="echo retained-transition\n"
   menu=match.bootUiShell(archive,void,1000,qvms)
   attached=desktop.attach(menu,original)
+  if original.transitionCommands!="echo retained-transition\n" then return fail("menu attach consumed transition before execution") end if
   started=match.bootUi(menu)
   if started is error then return started end if
   uiVm.setActiveMenu(menu.ui,session.UIMENU_MAIN)
   match.executeClientConsole(menu,"bind F12 \"say ready; +scores\"")
   match.executeClientConsole(menu,"seta sensitivity 6.25")
+  match.executeClientConsole(menu,"seta r_fullscreen 1")
   match.executeClientConsole(menu,"set volume_preset \"seta s_volume 0.25\"")
   match.consoleCommand(menu.context,commands.EXEC_APPEND,"vstr volume_preset; spmap q3dm0\n")
   commands.execute(menu.context.commandState)
+  original.transitionCommands=""
   if original.action!="map" or original.mapName!="q3dm0" or not original.singlePlayer then return fail("single-player map request") end if
   if cvar.variableValue(menu.context.cvars,"s_volume")!=0.25 then return fail("vstr command service") end if
   desktop.capture(menu,original);match.shutdown(menu)
@@ -39,6 +43,13 @@ function main(args)
   game=match.bootWithQvmsSettingsNamed(archive,map,"q3dm0",1000,qvms,original.settings)
   connected=match.connectLocal(game,0)
   attached=desktop.attach(game,original)
+  // A rendering failure may abort the match before capture. The disconnected
+  // host must still have the last complete settings snapshot for recovery.
+  if original.settings==void then return fail("match attach discarded the recoverable settings snapshot") end if
+  recoveredMenu=match.bootUiShellSettings(archive,void,1000,qvms,original.settings)
+  if recoveredMenu is error then return recoveredMenu end if
+  if cvar.variableIntegerValue(recoveredMenu.context.cvars,"r_fullscreen")!=1 then return fail("video mode was lost during failed match recovery") end if
+  match.shutdown(recoveredMenu)
   started=match.bootUi(game)
   if started is error then return started end if
   game.context.configstrings[0]="\\mapname\\q3dm0"

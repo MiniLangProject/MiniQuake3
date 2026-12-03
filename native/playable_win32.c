@@ -89,6 +89,7 @@ typedef void (APIENTRY *playableGlPixelStoreiProc)(GLenum,GLint);
 typedef void (APIENTRY *playableGlDrawPixelsProc)(GLsizei,GLsizei,GLenum,GLenum,const GLvoid *);
 typedef void (APIENTRY *playableGlClearColorProc)(GLclampf,GLclampf,GLclampf,GLclampf);
 typedef void (APIENTRY *playableGlClearProc)(GLbitfield);
+typedef void (APIENTRY *playableGlFinishProc)(void);
 typedef BOOL (WINAPI *playableWglSwapIntervalProc)(int);
 static playableWglCreateContextProc playableWglCreateContext;
 static playableWglDeleteContextProc playableWglDeleteContext;
@@ -105,6 +106,7 @@ static playableGlPixelStoreiProc playableGlPixelStorei;
 static playableGlDrawPixelsProc playableGlDrawPixels;
 static playableGlClearColorProc playableGlClearColor;
 static playableGlClearProc playableGlClear;
+static playableGlFinishProc playableGlFinish;
 static playableWglSwapIntervalProc playableWglSwapInterval;
 
 #define PLAYABLE_INPUT_EVENTS 256
@@ -924,7 +926,7 @@ static void shutdownOpenGL(void) {
     playableGlGetString = 0; playableGlViewport = 0; playableGlMatrixMode = 0;
     playableGlLoadIdentity = 0; playableGlOrtho = 0; playableGlRasterPos2i = 0;
     playableGlPixelZoom = 0; playableGlPixelStorei = 0; playableGlDrawPixels = 0;
-    playableGlClearColor = 0; playableGlClear = 0;
+    playableGlClearColor = 0; playableGlClear = 0; playableGlFinish = 0;
     if (openGLModule) FreeLibrary(openGLModule);
     openGLModule = 0;
     openGLExtensions[0] = openGLVendor[0] = openGLRenderer[0] = openGLVersion[0] = '\0';
@@ -964,12 +966,14 @@ static int initializeOpenGL(const wchar_t *driverName) {
     playableGlDrawPixels = (playableGlDrawPixelsProc)GetProcAddress(openGLModule,"glDrawPixels");
     playableGlClearColor = (playableGlClearColorProc)GetProcAddress(openGLModule,"glClearColor");
     playableGlClear = (playableGlClearProc)GetProcAddress(openGLModule,"glClear");
+    playableGlFinish = (playableGlFinishProc)GetProcAddress(openGLModule,"glFinish");
 #pragma warning(pop)
     if (!playableWglCreateContext || !playableWglDeleteContext || !playableWglMakeCurrent ||
             !playableWglGetProcAddress || !playableGlGetString || !playableGlViewport ||
             !playableGlMatrixMode || !playableGlLoadIdentity || !playableGlOrtho ||
             !playableGlRasterPos2i || !playableGlPixelZoom || !playableGlPixelStorei ||
-            !playableGlDrawPixels || !playableGlClearColor || !playableGlClear) {
+            !playableGlDrawPixels || !playableGlClearColor || !playableGlClear ||
+            !playableGlFinish) {
         shutdownOpenGL(); return 0;
     }
     ZeroMemory(&requested, sizeof(requested));
@@ -1712,6 +1716,19 @@ PLAYABLE_API int playable_window_milliseconds(void) {
     return currentMilliseconds();
 }
 
+/* Long-running mini-game sessions must not inherit the signed 32-bit timer
+ * rollover. Binary64 represents integer milliseconds exactly for centuries. */
+PLAYABLE_API double playable_window_milliseconds64(void) {
+    LARGE_INTEGER now;
+    int64_t ticks;
+    ensureTimer();
+    QueryPerformanceCounter(&now);
+    ticks = now.QuadPart - timerStart.QuadPart;
+    return (double)(ticks / timerFrequency.QuadPart) * 1000.0 +
+        (double)((ticks % timerFrequency.QuadPart) * 1000 /
+            timerFrequency.QuadPart);
+}
+
 static int copyWideUtf8(const wchar_t *source, unsigned char *output, int capacity) {
     int count;
     if (!source || !output || capacity < 1) return 0;
@@ -2104,8 +2121,7 @@ static int uploadTexture(int slot, const unsigned char *rgba,
         texture->mipPixels[i] = mipPixels[i];texture->mipWidths[i] = mipWidths[i];
         texture->mipHeights[i] = mipHeights[i];
     }
-    hardwareUploadTexture(slot);
-    return 1;
+    return hardwareUploadTexture(slot);
 }
 
 PLAYABLE_API int playable_window_upload_texture(int slot, const unsigned char *rgba,
@@ -3864,6 +3880,15 @@ PLAYABLE_API void playable_window_present(void) {
             DIB_RGB_COLORS, SRCCOPY);
     }
     ReleaseSRWLockExclusive(&presentationLock);
+}
+
+/* r_finish is an explicit GL completion barrier, independent of swap interval.
+ * The original renderer invokes it once when requested by the UI cvar. */
+PLAYABLE_API int playable_window_gl_finish(void) {
+    if (!hardwareRenderer) return 1;
+    if (!openGLActive || !openGLContext || !playableGlFinish) return 0;
+    playableGlFinish();
+    return 1;
 }
 
 PLAYABLE_API int playable_window_presented_non_black(void) {

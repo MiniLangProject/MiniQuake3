@@ -298,7 +298,12 @@ function cloudUvPrepared(basis,focal,width,height,x,y,cloudHeight)
   radius=4096.0
   distance=0.0-radius*ray[2]+trans.sqrt(radius*radius*ray[2]*ray[2]+2.0*radius*cloudHeight+cloudHeight*cloudHeight)
   sphereRadius=radius+cloudHeight
-  return [acos(ray[0]*distance/sphereRadius),acos(ray[1]*distance/sphereRadius)]
+  // VectorNormalize rounds the ray to binary32. Near the cloud sphere's
+  // equator, that can put an otherwise valid acos input just outside [-1,1].
+  u=ray[0]*distance/sphereRadius;v=ray[1]*distance/sphereRadius
+  if u>1.0 then u=1.0 else if u< -1.0 then u= -1.0 end if
+  if v>1.0 then v=1.0 else if v< -1.0 then v= -1.0 end if
+  return [acos(u),acos(v)]
 end function
 /// Adapts `mq3.client.playable_sky.cloudUvPrepared` to playable sky `baseUvPrepared`, returning its result for `basis, focal, width, height, x, y, 512.0`.
 /// @param basis Argument 1 of `mq3.client.playable_sky.cloudUvPrepared`.

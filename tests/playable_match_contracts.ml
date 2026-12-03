@@ -30,6 +30,8 @@ function main(args)
   c=c+req(try(match.create(0,1,0)) is error,"fraglimit validation")
   c=c+req(try(match.create(1,0,0)) is error,"timelimit validation")
   c=c+req(try(match.start(void,0)) is error,"missing start state rejected")
+  extended=match.create(10,1,0);match.start(extended,2147483648.0)
+  c=c+req(match.update(extended,2147483649.0,0,0).phase==match.PHASE_ACTIVE,"clock accepts timestamps beyond signed 32-bit milliseconds")
   c=c+req(try(match.update(s,-1,0,0)) is error,"negative time rejected")
   print("PASS: "+str(c)+" playable match contracts");return 0
 end function

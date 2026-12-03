@@ -152,6 +152,12 @@ const MAX_CLIENTS=64
 // The pinned 1.32b g_public.h intentionally embeds entityState_t at the start
 // of entityShared_t. gentity_t consequently contains s followed by r.s and the
 // engine-owned shared fields below. These are QVM byte offsets, not host layout.
+// Match the four entityState_t fields read by syncSpatialEntity to
+// mq3.game.entitystate.load's 208-byte codec.
+const S_ORIGIN=92
+const S_ANGLES=116
+const S_MODELINDEX=160
+const S_SOLID=176
 const R_LINKED=416
 /// Byte offset of the link count field in the QVM shared-entity record.
 const R_LINKCOUNT=420
@@ -798,6 +804,7 @@ function pcLoad(context,name) data=try(pk3.read(context.archive,name));if data i
 /// @param clients Clients operand used by `locateGameData`; its reads are shown in the implementation.
 /// @param clientStride Client stride operand used by `locateGameData`; its reads are shown in the implementation.
 function locateGameData(context,entities,count,entityStride,clients,clientStride)
+  if entityStride<R_OWNERNUM+4 then return fail("game entity stride is shorter than spatial fields") end if
   context.gameEntities=entities;context.gameClients=clients;context.entityCount=count;context.entityStride=entityStride;context.clientStride=clientStride;return void
 end function
 /// Update `context.console` in engine.local_qvm_match.
@@ -880,6 +887,17 @@ end function
 function readVector(data,at)
   return [n.bitsFloat(n.readI32(data,at)),n.bitsFloat(n.readI32(data,at+4)),n.bitsFloat(n.readI32(data,at+8))]
 end function
+/// Read a QVM vec3 into storage owned by a persistent spatial entity.
+/// Entity fields are initialized as three-element arrays by server.world.entity.
+/// @param data QVM data segment containing the three binary32 values.
+/// @param at Byte offset of the first component.
+/// @param target Existing three-element vector updated in place.
+function readVectorInto(data,at,target)
+  target[0]=n.bitsFloat(n.readI32(data,at))
+  target[1]=n.bitsFloat(n.readI32(data,at+4))
+  target[2]=n.bitsFloat(n.readI32(data,at+8))
+  return void
+end function
 /// Write vector in engine.local_qvm_match.
 /// @param data Data passed as `data` to `mq3.compat.numeric.writeU32`.
 /// @param at At used in `(at + (axis * 4))` and `n.writeU32(data, (at + (axis * 4)), n.floatBits(value[axis]))`.
@@ -893,14 +911,16 @@ end function
 /// @param index Zero-based index into `context.spatialScene.entities`.
 function syncSpatialEntity(context,index)
   machine=gameMachine(context);base=context.gameEntities+index*context.entityStride;data=machine.data
-  state=entitystate.load(data,base);if state is error then return state end if
-  ent=context.spatialScene.entities[index];ent.number=index;ent.modelindex=state.modelindex;ent.solid=state.solid
-  ent.origin=state.origin;ent.angles=state.angles
+  // Only these four entityState fields are needed for spatial linking. Avoid
+  // decoding the trajectories and the remaining snapshot fields on each trap.
+  if base<0 or base+R_OWNERNUM+4>len(data) or context.entityStride<R_OWNERNUM+4 then return error(482,"Truncated spatial entity") end if
+  ent=context.spatialScene.entities[index];ent.number=index;ent.modelindex=n.readI32(data,base+S_MODELINDEX);ent.solid=n.readI32(data,base+S_SOLID)
+  readVectorInto(data,base+S_ORIGIN,ent.origin);readVectorInto(data,base+S_ANGLES,ent.angles)
   ent.linked=n.readI32(data,base+R_LINKED)!=0;ent.linkcount=n.readI32(data,base+R_LINKCOUNT)
   ent.svFlags=n.readI32(data,base+R_SVFLAGS);ent.singleClient=n.readI32(data,base+R_SINGLECLIENT);ent.bmodel=n.readI32(data,base+R_BMODEL)!=0
-  ent.mins=readVector(data,base+R_MINS);ent.maxs=readVector(data,base+R_MAXS);ent.contents=n.readI32(data,base+R_CONTENTS)
-  ent.absmin=readVector(data,base+R_ABSMIN);ent.absmax=readVector(data,base+R_ABSMAX)
-  ent.currentOrigin=readVector(data,base+R_CURRENTORIGIN);ent.currentAngles=readVector(data,base+R_CURRENTANGLES);ent.ownerNum=n.readI32(data,base+R_OWNERNUM)
+  readVectorInto(data,base+R_MINS,ent.mins);readVectorInto(data,base+R_MAXS,ent.maxs);ent.contents=n.readI32(data,base+R_CONTENTS)
+  readVectorInto(data,base+R_ABSMIN,ent.absmin);readVectorInto(data,base+R_ABSMAX,ent.absmax)
+  readVectorInto(data,base+R_CURRENTORIGIN,ent.currentOrigin);readVectorInto(data,base+R_CURRENTANGLES,ent.currentAngles);ent.ownerNum=n.readI32(data,base+R_OWNERNUM)
   return ent
 end function
 /// Write spatial entity in engine.local_qvm_match.
@@ -925,7 +945,7 @@ function setBrushModel(context,entity,name)
   machine=gameMachine(context);base=context.gameEntities+index*context.entityStride
   n.writeU32(machine.data,base+160,model);n.writeU32(machine.data,base+R_BMODEL,1);n.writeU32(machine.data,base+R_CONTENTS,-1)
   writeVector(machine.data,base+R_MINS,bounds[0]);writeVector(machine.data,base+R_MAXS,bounds[1])
-  linkEntity(context,entity);return void
+  return linkEntity(context,entity)
 end function
 /// Compute in pvs in engine.local_qvm_match; the normal completion returns `visibility.clusterVisible(context.collisionWorld.visibility, sourceCluster, cluster)`.
 /// @param context Record exposing `spatialScene`, `collisionWorld`.
@@ -958,7 +978,9 @@ function areasConnected(context,a,b) return visibility.areasConnected(context.co
 /// @param entity Entity passed as `entity` to `mq3.engine.local_qvm_match.entityIndex`.
 function linkEntity(context,entity)
   index=entityIndex(context,entity);if index<0 then return fail("linked entity is outside game data") end if
-  syncSpatialEntity(context,index);serverWorld.linkEntity(context.spatialScene,index);writeSpatialEntity(context,index);return void
+  synced=syncSpatialEntity(context,index);if synced is error then return synced end if
+  linked=serverWorld.linkEntity(context.spatialScene,index);if linked is error then return linked end if
+  writeSpatialEntity(context,index);return void
 end function
 /// Compute unlink entity in engine.local_qvm_match.
 /// @param context Record exposing `spatialScene`.
@@ -3070,7 +3092,9 @@ end function
 function drawCgame(value,serverTime)
   if value==void or value.cgame==void then return fail("cgame is not active") end if
   begun=beginRendererFrame(value);if begun is error then return begun end if
-  value.context.now=serverTime;drawn=cgameVm.drawActiveFrame(value.cgame,serverTime,0,false);if drawn is error then return drawn end if;renderQueue.snapshot(value.context.renderQueue);value.context.nativeMain.time=serverTime;nativeCgameMain.vmMain(value.context.nativeMain,nativeCgameMain.CG_DRAW_ACTIVE_FRAME,[serverTime,0,0],[],value.context.nativeMain.gameVersion,640,480,true);nativeCgameCommands.syncVmCvars(value.context.nativeCgameCommands,value.context.cvars);return drawn
+  value.context.now=serverTime;drawn=cgameVm.drawActiveFrame(value.cgame,serverTime,0,false);if drawn is error then return drawn end if
+  queued=renderQueue.snapshot(value.context.renderQueue);if queued is error then return queued end if
+  value.context.nativeMain.time=serverTime;nativeCgameMain.vmMain(value.context.nativeMain,nativeCgameMain.CG_DRAW_ACTIVE_FRAME,[serverTime,0,0],[],value.context.nativeMain.gameVersion,640,480,true);nativeCgameCommands.syncVmCvars(value.context.nativeCgameCommands,value.context.cvars);return drawn
 end function
 
 // The native cgame mirror above is a differential-audit observer. Running it
@@ -3093,7 +3117,7 @@ function drawCgameProductiveInFrame(value,serverTime)
   context=value.context;context.now=serverTime
   demoPlaying=context.serverStream!=void and context.serverStream.demoPlaying
   drawn=cgameVm.drawActiveFrame(value.cgame,serverTime,0,demoPlaying);if drawn is error then return drawn end if
-  renderQueue.snapshot(context.renderQueue);return drawn
+  queued=renderQueue.snapshot(context.renderQueue);if queued is error then return queued end if;return drawn
 end function
 
 /// Test refresh server stream in engine.local_qvm_match; the normal completion returns `true`.
@@ -3646,7 +3670,7 @@ end function
 /// Compute refresh ui in engine.local_qvm_match; the normal completion returns `result`.
 /// @param value Record exposing `ui`, `context`.
 /// @param time Value passed as `value` to `mq3.client.ui_lan_queries.setRealtime`.
-function refreshUi(value,time) if value==void or value.ui==void then return fail("UI is not active") end if;value.context.now=time;if value.context.uiLanQueries!=void then uiLanQueries.setRealtime(value.context.uiLanQueries,time) end if;if value.context.uiLanUdp!=void then uiLanUdp.pump(value.context.uiLanUdp,64) end if;result=uiVm.refresh(value.ui,time);if not (result is error) then renderQueue.snapshot(value.context.renderQueue);value.context.uiFrames=value.context.uiFrames+1 end if;return result end function
+function refreshUi(value,time) if value==void or value.ui==void then return fail("UI is not active") end if;value.context.now=time;if value.context.uiLanQueries!=void then uiLanQueries.setRealtime(value.context.uiLanQueries,time) end if;if value.context.uiLanUdp!=void then uiLanUdp.pump(value.context.uiLanUdp,64) end if;result=uiVm.refresh(value.ui,time);if result is error then return result end if;queued=renderQueue.snapshot(value.context.renderQueue);if queued is error then return queued end if;value.context.uiFrames=value.context.uiFrames+1;return result end function
 /// Set ui menu in engine.local_qvm_match; the normal completion returns `uiVm.setActiveMenu(value.ui, menu)`.
 /// @param value Record exposing `ui`.
 /// @param menu Menu passed as `menu` to `mq3.client.ui_vm.setActiveMenu`.

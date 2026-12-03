@@ -69,6 +69,18 @@ function main(args)
   count=count+require(value.point.depth==sky.SKY_DEPTH,"sky stays behind world")
   count=count+require(sky.GRID_COLUMNS*sky.GRID_ROWS*2==192,"bounded layer triangle count")
   catalog=sky.Catalog([firstLayer,secondLayer],4,2,"textures/skies/test",512.0,void)
+  // A binary32-normalized center ray near the 512-unit cloud sphere's
+  // equator gives an unrounded acos input slightly beyond +/-1.
+  tangentX=0.7475967407226562;tangentZ= -0.6641529798507690;tangentFinite=true
+  for each forward in [[tangentX,0.0,tangentZ],[0.0,tangentX,tangentZ],[0.0,0.0-tangentX,tangentZ],[0.0-tangentX,0.0,tangentZ]]
+    mapped=sky.cloudUvPrepared([forward,[0.0,1.0,0.0],[0.0,0.0,1.0]],320.0,640,480,320.0,240.0,512.0)
+    if mapped[0]<0.0 or mapped[0]>3.141592653589793 or mapped[1]<0.0 or mapped[1]>3.141592653589793 or mapped[0]!=mapped[0] or mapped[1]!=mapped[1] then tangentFinite=false end if
+  end for
+  count=count+require(tangentFinite,"binary32 tangent rays keep both cloud acos coordinates finite")
+  tangentBasis=[[tangentX,0.0,tangentZ],[0.0,1.0,0.0],[0.0-tangentZ,0.0,tangentX]]
+  tangentRetained=try(sky.retainedBatchPrepared(catalog,tangentBasis,0,0,640,480,1000))
+  tangentPacked=false;if not (tangentRetained is error) then tangentPacked=tangentRetained.count==384 end if
+  count=count+require(tangentPacked,"tangent sky view packs without a non-finite native vertex")
   batch=sky.buildBatch(catalog,camera,640,480,1000)
   count=count+require(batch.count==384 and batch.capacity==384,"two layers share one native batch")
   count=count+require(len(batch.data)==384*128,"fixed batch allocation")

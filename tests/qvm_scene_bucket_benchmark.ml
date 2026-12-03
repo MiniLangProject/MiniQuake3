@@ -43,7 +43,7 @@ function main(args)
     end if
     resolved[index]=sceneMaterials.ResolvedTriangle(sourceTriangle(index),materialIndex)
   end for
-  catalog=sceneMaterials.Catalog(resolved,materialsList,[],void,0,[],[],triangles,0,337,void,void,void)
+  catalog=sceneMaterials.Catalog(resolved,materialsList,[],void,0,[],[],triangles,0,337,void,void,void,void,-1)
   retained=sceneBatch.build(catalog);if retained is error then return retained end if
   flags=array(len(materialsList),false);passCount=len(retained.batch.passes);matched=0
   for each pass in retained.batch.passes matched=matched+len(pass.sourcePositions) end for

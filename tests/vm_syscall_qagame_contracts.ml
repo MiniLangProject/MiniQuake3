@@ -27,6 +27,8 @@ function pvs(c,a,b,ignore) event(c,"pvs:"+str(ignore));return a[0]==1.5 and b[2]
 function portal(c,entity,isOpen) event(c,"portal:"+str(entity)+":"+str(isOpen)) end function
 function areas(c,a,b) return a==3 and b==4 end function
 function hostLink(c,entity) event(c,"link:"+str(entity)) end function
+function rejectLink(c,entity) return error(499,"invalid spatial bounds") end function
+function rejectBrush(c,entity,name) return error(499,"invalid brush bounds") end function
 function hostUnlink(c,entity) event(c,"unlink:"+str(entity)) end function
 function alloc(c) event(c,"alloc");return 7 end function
 function free(c,client) event(c,"free:"+str(client)) end function
@@ -55,8 +57,9 @@ end function
 function main(args)
   f=fixture();vm=f[0];host=f[1];c=f[2];base=3900;count=0
   count=count+req(invoke(host,vm,base,[2])==99,"common trap delegation")
-  count=count+req(invoke(host,vm,base,[15,100,2,64,300,128])==0,"locate result")
-  count=count+req(c.events[0]=="locate:100:2:64:300:128","locate layout")
+  rejected=try(invoke(host,vm,base,[15,100,2,208,300,128]));count=count+req(rejected is error and len(c.events)==0,"short entity stride rejected before host callback")
+  count=count+req(invoke(host,vm,base,[15,100,2,516,300,128])==0,"locate result")
+  count=count+req(c.events[0]=="locate:100:2:516:300:128","locate layout")
   put(vm,500,"timed out");invoke(host,vm,base,[16,3,500]);count=count+req(c.events[1]=="drop:3:timed out","drop client")
   put(vm,530,"cp \"Fight!\"");invoke(host,vm,base,[17,-1,530]);count=count+req(c.events[2]=="send:-1:cp \"Fight!\"","broadcast command")
   put(vm,570,"warmup");invoke(host,vm,base,[18,5,570]);count=count+req(c.events[3]=="setcs:5:warmup","set configstring")
@@ -92,7 +95,7 @@ function main(args)
   count=count+req(invoke(host,vm,base,[45,12,-50,2])==-2 and c.events[len(c.events)-1]=="seek:12:-50:2","file seek")
 
   count=count+req(try(invoke(host,vm,base,[15,100,-1,64,300,128])) is error,"negative entity count")
-  count=count+req(try(invoke(host,vm,base,[15,4000,2,64,300,128])) is error,"entity array span")
+  count=count+req(try(invoke(host,vm,base,[15,4000,2,516,300,128])) is error,"entity array span")
   count=count+req(try(invoke(host,vm,base,[15,100,2,0,300,128])) is error,"zero entity stride")
   count=count+req(try(invoke(host,vm,base,[23,0,850])) is error,"NULL entity")
   count=count+req(try(invoke(host,vm,base,[26,4090,1020])) is error,"vector span")
@@ -108,6 +111,8 @@ function main(args)
   empty=game.services(host.shared,c);count=count+req(try(invoke(empty,vm,base,[16,1,500])) is error,"missing service")
   count=count+req(try(game.dispatch(void,vm,base)) is error,"invalid host")
   count=count+req(game.opaque(vm,4196,"masked entity")==100,"masked pointer")
+  host.linkEntityFn=rejectLink;count=count+req(try(invoke(host,vm,base,[30,900])) is error,"link callback error reaches QVM trap")
+  host.setBrushModelFn=rejectBrush;count=count+req(try(invoke(host,vm,base,[23,900,850])) is error,"brush callback error reaches QVM trap")
 
   print "PASS: "+str(count)+" qagame-specific syscall contracts";return 0
 end function

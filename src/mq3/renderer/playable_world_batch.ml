@@ -623,10 +623,12 @@ end function
 /// @param catalog Value assigned to `batch.fogCatalog`.
 function attachFog(batch,renderData,catalog)
   if batch==void or renderData==void or catalog==void then return fail("fog attachment requires batch, render data and catalog") end if
-  fogBatch=playableFog.build(renderData,catalog);if fogBatch is error then return fogBatch end if;batch.fogBatch=fogBatch;batch.fogCatalog=catalog
+  fogBatch=playableFog.refresh(batch.fogBatch,renderData,catalog);if fogBatch is error then return fogBatch end if;batch.fogBatch=fogBatch;batch.fogCatalog=catalog
   for each pass in batch.passes
-    pass.fogIndexes=array(pass.commands.count,0);pass.initialized=false;fogSlot=0
+    if pass.fogIndexes==void or len(pass.fogIndexes)!=pass.commands.count then pass.fogIndexes=array(pass.commands.count,0) end if
+    pass.initialized=false;fogSlot=0
     for each triangle in renderData.triangles if triangle.textureIndex==pass.textureIndex and fogSlot<pass.commands.count then pass.fogIndexes[fogSlot]=triangle.fogIndex;fogSlot=fogSlot+1 end if end for
+    if fogSlot<pass.commands.count then for slot=fogSlot to pass.commands.count-1 pass.fogIndexes[slot]=0 end for end if
   end for
   return fogBatch.commands.count
 end function

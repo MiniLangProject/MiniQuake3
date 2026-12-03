@@ -74,7 +74,9 @@ const HORIZONTAL_FOV=90.0
 /// Capacity limit for the lines collection or bounded storage used by this client module.
 const MAX_LINES=0
 /// Number of rendered frames between periodic world-selection updates.
-const WORLD_SELECTION_INTERVAL=15
+// Re-evaluate visibility each frame; prepareCachedRetained reuses the already
+// flattened geometry while the selected face order stays unchanged.
+const WORLD_SELECTION_INTERVAL=1
 /// Number of texture slots reserved for the world's BSP lightmaps.
 const LIGHTMAP_SLOTS=playableWorldBatch.MAX_BSP_LIGHTMAPS
 /// Texture-cache slot or starting slot reserved for the player rendering resources.
@@ -1036,9 +1038,10 @@ end function
 /// @param markCatalog Value used by `rendered=render(camera,geometry,worldBatchState,materialCatalog,skyCatalog,itemCatalog,projectileCatalog,projectileFxState,markState,markCatal...`.
 /// @param markState Value used by `markCount=playableMarks.update(markState,projectileEffects,shotEffects,current)`.
 /// @param explosionCatalog Value used by `rendered=render(camera,geometry,worldBatchState,materialCatalog,skyCatalog,itemCatalog,projectileCatalog,projectileFxState,markState,markCatal...`.
-/// @param worldCache Value used by `prepared=worldSelection.prepareCached(worldCache,camera,worldConfig)`.
-/// @param worldConfig Record read through `worldConfig.runtime`.
-/// @param selectedFaceIndexes Value used by `if not worldSelection.sameFaces(selectedFaceIndexes,prepared.selection.faceIndexes) then`.
+/// @param worldCache Value used by `prepared=worldSelection.prepareCachedRetained(worldCache,camera,worldConfig,preparedWorld)`.
+/// @param worldConfig Visibility configuration; its runtime field is reserved for camera axes.
+/// @param renderRuntime Rendering resources kept separate from visibility camera axes.
+/// @param preparedWorld Previous visibility selection and retained triangle stream.
 /// @param materialSlots Value used by `else worldBatchState=playableWorldBatch.build(triangles,materialSlots,skyTextureFlags) end if`.
 /// @param skyTextureFlags Value used by `if materialCatalog!=void then worldBatchState=playableWorldBatch.buildMaterials(triangles,materialCatalog,skyTextureFlags)`.
 /// @param dlightReceiveFlags Value used by `if materialCatalog!=void and dlightCatalog!=void then lit=playableWorldBatch.attachDynamicLights(worldBatchState,triangles,dlightReceiveFlags,...`.
@@ -1065,7 +1068,7 @@ end function
 /// @param eventState Value used by `enemyInputs=enemyEvents.update(eventState,targetState,enemyState,current)`.
 /// @param playerProjectileState Record read through `playerProjectileState.impacts`.
 /// @param controller Mutable playable app record/storage; this routine assigns `controller.motion.origin`, `controller.motion.velocity`.
-/// @param fpsState Value used by `caption=fpsTitle.frame(fpsState,window.milliseconds())`.
+/// @param fpsState Value used by `caption=fpsTitle.frame(fpsState,window.milliseconds64())`.
 /// @param viewmodelTracker Value used by `bob=viewmodel.advance(viewmodelTracker,controller.motion.velocity,playableMovement.isGrounded(controller),current)`.
 /// @param viewmodelSettings Value used by `if attachment!=void then viewmodelTransform=viewmodel.frameWeaponTransform(camera,bob,current,-1000,0.0,recoil,viewmodelSettings,attachment,we...`.
 /// @param viewmodelCatalog Value used by `attachment=viewmodel.findAttachment(viewmodelCatalog,viewmodelClassname)`.
@@ -1082,8 +1085,8 @@ end function
 /// @param jumpSound Value used by `if jumped and jumpSound!=void then ignored=try(audio.play(jumpSound)) end if`.
 /// @param painSound Value used by `else if painSound!=void then ignored=try(audio.play(painSound)) end if`.
 /// @param deathSound Value used by `if deathSound!=void then ignored=try(audio.play(deathSound)) end if`.
-function frameLoop(camera,geometry,triangles,worldBatchState,materialCatalog,fogCatalog,dlightCatalog,markCatalog,markState,explosionCatalog,worldCache,worldConfig,selectedFaceIndexes,materialSlots,skyTextureFlags,dlightReceiveFlags,skyCatalog,itemCatalog,projectileCatalog,projectileFxState,hudState,baseHudCatalog,baseHudState,menuCatalog,menuState,matchMedia,itemState,inventoryState,weaponState,targetState,renderTargets,modelAssets,combatState,matchState,playerState,enemyState,eventState,playerProjectileState,controller,fpsState,viewmodelTracker,viewmodelSettings,viewmodelCatalog,viewmodelAnimation,barrelState,spatialRuntime,maxFrames,matchSounds,fireSound,weaponSoundCatalog,enemyFireSound,enemyImpactSound,pickupSound,jumpSound,painSound,deathSound)
-  previous=window.milliseconds();frames=0;menuOpen=maxFrames<0;lastEnter=false;lastEscape=false;lastPreviousWeapon=false;lastNextWeapon=false;lastDigitWeapon=0;shotEffects=[];projectileEffects=[];pickupTriangles=[];updateMilliseconds=0;renderMilliseconds=0;matchView=void;lastMatchMessage="";matchCenter=void
+function frameLoop(camera,geometry,triangles,worldBatchState,materialCatalog,fogCatalog,dlightCatalog,markCatalog,markState,explosionCatalog,worldCache,worldConfig,renderRuntime,preparedWorld,materialSlots,skyTextureFlags,dlightReceiveFlags,skyCatalog,itemCatalog,projectileCatalog,projectileFxState,hudState,baseHudCatalog,baseHudState,menuCatalog,menuState,matchMedia,itemState,inventoryState,weaponState,targetState,renderTargets,modelAssets,combatState,matchState,playerState,enemyState,eventState,playerProjectileState,controller,fpsState,viewmodelTracker,viewmodelSettings,viewmodelCatalog,viewmodelAnimation,barrelState,spatialRuntime,maxFrames,matchSounds,fireSound,weaponSoundCatalog,enemyFireSound,enemyImpactSound,pickupSound,jumpSound,painSound,deathSound)
+  previous=window.milliseconds64();frames=0;menuOpen=maxFrames<0;lastEnter=false;lastEscape=false;lastPreviousWeapon=false;lastNextWeapon=false;lastDigitWeapon=0;shotEffects=[];projectileEffects=[];pickupTriangles=[];updateMilliseconds=0;renderMilliseconds=0;matchView=void;lastMatchMessage="";matchCenter=void
   if maxFrames>=0 then started=playableMatch.start(matchState,previous);if started is error then return started end if;hudSelection=syncHudWeaponSelection(baseHudState,inventoryState,previous);if hudSelection is error then return hudSelection end if end if
   while not window.shouldClose() and (maxFrames<0 or frames<maxFrames)
     window.poll()
@@ -1094,11 +1097,11 @@ function frameLoop(camera,geometry,triangles,worldBatchState,materialCatalog,fog
     if menuOpen and menuAction==menu.ACTION_EXIT then break end if
     if menuOpen and menuAction==menu.ACTION_SINGLE_PLAYER then
       menuOpen=false
-      if matchState.phase==playableMatch.PHASE_WAITING then started=playableMatch.start(matchState,window.milliseconds());if started is error then return started end if end if
-      hudSelection=syncHudWeaponSelection(baseHudState,inventoryState,window.milliseconds());if hudSelection is error then return hudSelection end if
+      if matchState.phase==playableMatch.PHASE_WAITING then started=playableMatch.start(matchState,window.milliseconds64());if started is error then return started end if end if
+      hudSelection=syncHudWeaponSelection(baseHudState,inventoryState,window.milliseconds64());if hudSelection is error then return hudSelection end if
     end if
     if not menuOpen and escapeDown and not lastEscape then menuOpen=true end if
-    current=window.milliseconds();elapsed=current-previous;previous=current
+    current=window.milliseconds64();elapsed=current-previous;previous=current
     mouse=window.mouseDelta()
     if not menuOpen then
       matchView=playableMatch.update(matchState,current,combatState.score,combatState.deaths);if matchView is error then return matchView end if
@@ -1257,17 +1260,19 @@ function frameLoop(camera,geometry,triangles,worldBatchState,materialCatalog,fog
       end if
       if frames%ITEM_POSE_INTERVAL==0 then pickupTriangles=pickupModelTriangles(camera,itemCatalog,itemState.items,current) end if
       if frames>0 and frames%WORLD_SELECTION_INTERVAL==0 then
-        prepared=worldSelection.prepareCached(worldCache,camera,worldConfig);if prepared is error then return prepared end if
-        if not worldSelection.sameFaces(selectedFaceIndexes,prepared.selection.faceIndexes) then
+        prepared=worldSelection.prepareCachedRetained(worldCache,camera,worldConfig,preparedWorld);if prepared is error then return prepared end if
+        if not worldSelection.sameFaces(preparedWorld.selection.faceIndexes,prepared.selection.faceIndexes) then
           triangles=prepared.renderData
-          worldBatchState=void
-          if materialCatalog!=void then worldBatchState=playableWorldBatch.buildMaterials(triangles,materialCatalog,skyTextureFlags)
+          refreshed=void
+          if materialCatalog!=void and worldBatchState!=void then refreshed=playableWorldBatch.refreshMaterials(worldBatchState,triangles,materialCatalog,skyTextureFlags);if refreshed is error then return refreshed end if end if
+          if refreshed!=void and refreshed!=false then worldBatchState=refreshed
+          else if materialCatalog!=void then worldBatchState=playableWorldBatch.buildMaterials(triangles,materialCatalog,skyTextureFlags)
           else worldBatchState=playableWorldBatch.build(triangles,materialSlots,skyTextureFlags) end if
           if worldBatchState is error then return worldBatchState end if
           if materialCatalog!=void and fogCatalog!=void then fogged=playableWorldBatch.attachFog(worldBatchState,triangles,fogCatalog);if fogged is error then return fogged end if end if
           if materialCatalog!=void and dlightCatalog!=void then lit=playableWorldBatch.attachDynamicLights(worldBatchState,triangles,dlightReceiveFlags,dlightCatalog);if lit is error then return lit end if end if
-          selectedFaceIndexes=prepared.selection.faceIndexes
         end if
+        preparedWorld=prepared
       end if
     end if
     viewmodelTransform=void;viewmodelClassname=weaponState.classname;viewmodelBarrelAngle=0.0;viewmodelSwitching=false
@@ -1288,12 +1293,12 @@ function frameLoop(camera,geometry,triangles,worldBatchState,materialCatalog,fog
     end if
     visibleTargets=renderTargets
     if not menuOpen then visibleTargets=visibleTargetViews(enemyState,renderTargets,current) end if
-    renderStarted=window.milliseconds();updateMilliseconds=updateMilliseconds+(renderStarted-current)
-    rendered=render(camera,geometry,worldBatchState,materialCatalog,skyCatalog,itemCatalog,projectileCatalog,projectileFxState,markState,markCatalog,explosionCatalog,worldConfig.runtime,pickupTriangles,hudState,baseHudCatalog,baseHudState,menuCatalog,menuState,matchMedia,itemState,playerState,shotEffects,projectileEffects,renderTargets,visibleTargets,modelAssets,eventState,enemyState,weaponState,combatState,matchState,matchView,matchCenter,viewmodelTransform,viewmodelClassname,viewmodelBarrelAngle,viewmodelSwitching,current,menuOpen);if rendered is error then return rendered end if;renderMilliseconds=renderMilliseconds+(window.milliseconds()-renderStarted);frames=frames+1
-    caption=fpsTitle.frame(fpsState,window.milliseconds());if caption is error then return caption end if
+    renderStarted=window.milliseconds64();updateMilliseconds=updateMilliseconds+(renderStarted-current)
+    rendered=render(camera,geometry,worldBatchState,materialCatalog,skyCatalog,itemCatalog,projectileCatalog,projectileFxState,markState,markCatalog,explosionCatalog,renderRuntime,pickupTriangles,hudState,baseHudCatalog,baseHudState,menuCatalog,menuState,matchMedia,itemState,playerState,shotEffects,projectileEffects,renderTargets,visibleTargets,modelAssets,eventState,enemyState,weaponState,combatState,matchState,matchView,matchCenter,viewmodelTransform,viewmodelClassname,viewmodelBarrelAngle,viewmodelSwitching,current,menuOpen);if rendered is error then return rendered end if;renderMilliseconds=renderMilliseconds+(window.milliseconds64()-renderStarted);frames=frames+1
+    caption=fpsTitle.frame(fpsState,window.milliseconds64());if caption is error then return caption end if
     if caption!=void and not window.setTitle(caption) then return error(7489,"could not update preview window title") end if
     lastEnter=enterDown;lastEscape=escapeDown;lastPreviousWeapon=window.keyDown(window.VK_Q);lastNextWeapon=window.keyDown(window.VK_E);lastDigitWeapon=digitWeaponDown()
-    time.sleep(1)
+    if window.milliseconds64()-current<1 then time.sleep(1) end if
   end while
   if frames>0 then print "Frame profile: update "+str(updateMilliseconds/frames)+" ms, render "+str(renderMilliseconds/frames)+" ms" end if
   return frames
@@ -1323,7 +1328,9 @@ function runLimited(map,maxFrames,sound,archive)
   playerState=playablePlayer.load(map);if playerState is error then window.shutdown();return playerState end if
   camera=viewer.camera(playerState.position,playerState.yaw,0.0,320.0,0.12);if camera is error then window.shutdown();return camera end if
   worldConfig=worldSelection.defaults(WIDTH,HEIGHT);if worldConfig is error then window.shutdown();return worldConfig end if
-  worldConfig.runtime=RenderRuntime(lightGrid,world,void)
+  // SelectionConfig.runtime accepts camera axes, while draw needs resources.
+  // Keeping the two separate lets native PVS filtering use cameraBasis(camera).
+  renderRuntime=RenderRuntime(lightGrid,world,void)
   worldConfig.horizontalFov=HORIZONTAL_FOV
   worldConfig.triangleBudget=20000
   worldCache=worldSelection.buildCache(map,worldConfig.patchError);if worldCache is error then window.shutdown();return worldCache end if
@@ -1402,7 +1409,7 @@ function runLimited(map,maxFrames,sound,archive)
     shadowTextureSlot=LIGHTMAP_SLOTS;if catalog!=void then shadowTextureSlot=LIGHTMAP_SLOTS+catalog.textureCount end if;if projectileCatalog!=void then shadowTextureSlot=projectileCatalog.firstTextureSlot+len(projectileCatalog.textures) end if;if skyCatalog!=void then shadowTextureSlot=skyCatalog.firstTextureSlot+skyCatalog.textureCount end if;if fogCatalog!=void then shadowTextureSlot=fogCatalog.textureSlot+1 end if;if dlightCatalog!=void then shadowTextureSlot=dlightCatalog.textureSlot+1 end if;if markCatalog!=void then shadowTextureSlot=markCatalog.firstTextureSlot+markCatalog.textureCount end if
     if shadowTextureSlot<PLAYER_TEXTURE_FIRST_SLOT then loadedShadow=try(playerShadows.load(archive,shadowTextureSlot));if not (loadedShadow is error) then shadowCatalog=loadedShadow end if end if
   end if
-  worldConfig.runtime.shadowCatalog=shadowCatalog
+  renderRuntime.shadowCatalog=shadowCatalog
   explosionCatalog=void
   if archive!=void then
     explosionTextureSlot=LIGHTMAP_SLOTS;if catalog!=void then explosionTextureSlot=LIGHTMAP_SLOTS+catalog.textureCount end if;if projectileCatalog!=void then explosionTextureSlot=projectileCatalog.firstTextureSlot+len(projectileCatalog.textures) end if;if skyCatalog!=void then explosionTextureSlot=skyCatalog.firstTextureSlot+skyCatalog.textureCount end if;if fogCatalog!=void then explosionTextureSlot=fogCatalog.textureSlot+1 end if;if dlightCatalog!=void then explosionTextureSlot=dlightCatalog.textureSlot+1 end if;if markCatalog!=void then explosionTextureSlot=markCatalog.firstTextureSlot+markCatalog.textureCount end if;if shadowCatalog!=void then explosionTextureSlot=shadowCatalog.textureSlot+1 end if
@@ -1533,14 +1540,18 @@ function runLimited(map,maxFrames,sound,archive)
   if catalog!=void and fogCatalog!=void then fogged=playableWorldBatch.attachFog(worldBatchState,triangles,fogCatalog);if fogged is error then window.shutdown();return fogged end if end if
   if catalog!=void and dlightCatalog!=void then lit=playableWorldBatch.attachDynamicLights(worldBatchState,triangles,dlightReceiveFlags,dlightCatalog);if lit is error then window.shutdown();return lit end if end if
   loading=showNativeLoading(nativeLoading,97,"Building world geometry");if loading is error then window.shutdown();return loading end if;if not loading then window.shutdown();return 0 end if
-  lightmapCount=map.counts[14];if lightmapCount>LIGHTMAP_SLOTS then lightmapCount=LIGHTMAP_SLOTS end if
+  lightmapCount=map.counts[14]
+  if lightmapCount>LIGHTMAP_SLOTS then
+    print "Warning: map has "+str(lightmapCount)+" lightmaps, but only "+str(LIGHTMAP_SLOTS)+" texture slots are available."
+    lightmapCount=LIGHTMAP_SLOTS
+  end if
   for index=0 to lightmapCount-1
     window.poll()
     pixels=renderData.lightmapRgba(map,index);if pixels is error then window.shutdown();return pixels end if
     if not window.uploadTexture(index,pixels,128,128) then window.shutdown();return error(7484,"could not upload BSP lightmap") end if
   end for
   loading=showNativeLoading(nativeLoading,100,"Entering arena");if loading is error then window.shutdown();return loading end if;if not loading then window.shutdown();return 0 end if
-  fpsState=fpsTitle.create("q3dm1",window.milliseconds());if fpsState is error then window.shutdown();return fpsState end if
+  fpsState=fpsTitle.create("q3dm1",window.milliseconds64());if fpsState is error then window.shutdown();return fpsState end if
   if not window.setTitle(fpsTitle.initialTitle(fpsState)) then window.shutdown();return error(7489,"could not set preview window title") end if
   print "MiniQuake3 playable preview"
   print "Enter: play, WASD: move, mouse: look/fire, Space: jump, Escape: menu"
@@ -1587,7 +1598,7 @@ function runLimited(map,maxFrames,sound,archive)
   explosionTextureCount=0;if explosionCatalog!=void then explosionTextureCount=explosionCatalog.textureCount end if;print "Retail explosion textures: "+str(explosionTextureCount)
   lightGridPoints=0;if lightGrid.valid then lightGridPoints=lightGrid.bounds[0]*lightGrid.bounds[1]*lightGrid.bounds[2] end if;print "BSP light-grid points: "+str(lightGridPoints)
   viewmodelTracker=viewmodel.tracker();viewmodelSettings=viewmodel.softwareRendererSettings();viewmodelAnimation=viewmodel.weaponAnimation(weaponState.classname);barrelState=weaponBarrel.state()
-  result=try(frameLoop(camera,geometry,triangles,worldBatchState,catalog,fogCatalog,dlightCatalog,markCatalog,markState,explosionCatalog,worldCache,worldConfig,preparedWorld.selection.faceIndexes,materialSlots,skyTextureFlags,dlightReceiveFlags,skyCatalog,itemCatalog,projectileCatalog,projectileFxState,hudState,baseHudCatalog,baseHudState,menuCatalog,menuState,matchMedia,itemState,inventoryState,weaponState,targetState,renderTargets,modelAssets,combatState,matchState,playerState,enemyState,eventState,playerProjectileState,controller,fpsState,viewmodelTracker,viewmodelSettings,viewmodelCatalog,viewmodelAnimation,barrelState,spatialRuntime,maxFrames,matchSounds,fireSound,weaponSoundCatalog,enemyFireSound,enemyImpactSound,pickupSound,jumpSound,painSound,deathSound))
+  result=try(frameLoop(camera,geometry,triangles,worldBatchState,catalog,fogCatalog,dlightCatalog,markCatalog,markState,explosionCatalog,worldCache,worldConfig,renderRuntime,preparedWorld,materialSlots,skyTextureFlags,dlightReceiveFlags,skyCatalog,itemCatalog,projectileCatalog,projectileFxState,hudState,baseHudCatalog,baseHudState,menuCatalog,menuState,matchMedia,itemState,inventoryState,weaponState,targetState,renderTargets,modelAssets,combatState,matchState,playerState,enemyState,eventState,playerProjectileState,controller,fpsState,viewmodelTracker,viewmodelSettings,viewmodelCatalog,viewmodelAnimation,barrelState,spatialRuntime,maxFrames,matchSounds,fireSound,weaponSoundCatalog,enemyFireSound,enemyImpactSound,pickupSound,jumpSound,painSound,deathSound))
   for index=0 to lightmapCount-1 window.releaseTexture(index) end for
   if catalog!=void then playableWorldBatch.releaseMaterials(catalog) end if
   if modelAssets!=void then for each texture in modelAssets.textures window.releaseTexture(texture.slot) end for end if

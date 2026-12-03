@@ -138,6 +138,8 @@ extern function mouseYNative() from "playable_window.dll" symbol "playable_windo
 /// Reads the native preview clock used to timestamp input and frames.
 /// @returns Current native time in milliseconds.
 extern function millisecondsNative() from "playable_window.dll" symbol "playable_window_milliseconds" returns i32
+/// Monotone process time in milliseconds without the signed 32-bit rollover.
+extern function milliseconds64Native() from "playable_window.dll" symbol "playable_window_milliseconds64" returns double
 /// Reports whether the hardware rendering path is active.
 /// @returns The hardware-renderer flag.
 extern function hardwareRendererNative() from "playable_window.dll" symbol "playable_window_hardware_renderer" returns i32
@@ -310,6 +312,10 @@ extern function beginNative(red as i32,green as i32,blue as i32) from "playable_
 extern function lineNative(x0 as i32,y0 as i32,x1 as i32,y1 as i32,red as i32,green as i32,blue as i32) from "playable_window.dll" symbol "playable_window_draw_line" returns void
 /// Presents the native preview surface.
 extern function presentNative() from "playable_window.dll" symbol "playable_window_present" returns void
+/// Waits for queued hardware OpenGL work when the original r_finish cvar is enabled.
+/// This is distinct from r_swapInterval, which controls SwapBuffers pacing.
+/// @returns 1 on success (including a software-renderer no-op), or 0 without a valid GL context.
+extern function finishGpuNative() from "playable_window.dll" symbol "playable_window_gl_finish" returns i32
 /// Counts non-black pixels in the last presented native image.
 /// @returns The detected non-black pixel count, or 0 when no image can be inspected.
 extern function presentedNonBlackNative() from "playable_window.dll" symbol "playable_window_presented_non_black" returns i32
@@ -871,6 +877,8 @@ end function
 function midiDeviceCount() return midiDeviceCountNative() end function
 /// Calls `mq3.platform.playable_window.millisecondsNative` with `()` and returns its result.
 function milliseconds() return millisecondsNative() end function
+/// Returns monotone process milliseconds as a binary64 value for long sessions.
+function milliseconds64() return milliseconds64Native() end function
 /// Computes `hardwareRendererNative()!=0` for `mq3.platform.playable_window.hardwareRenderer`.
 function hardwareRenderer() return hardwareRendererNative()!=0 end function
 /// Returns true when the optional GPU UV-matrix material path can be used.
@@ -914,6 +922,8 @@ function drawLine(a,b,red,green,blue)
 end function
 /// Returns `void` from `mq3.platform.playable_window.present`.
 function present() presentNative();return void end function
+/// Apply the original renderer's optional r_finish completion barrier.
+function finishGpu() return finishGpuNative()!=0 end function
 /// Calls `mq3.platform.playable_window.presentedNonBlackNative` with `()` and returns its result.
 function presentedNonBlack() return presentedNonBlackNative() end function
 /// Validate and present one decoded RGBA frame, returning a pixel count or -1 on failure.

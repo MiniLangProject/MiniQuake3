@@ -210,11 +210,11 @@ function linkEntity(scene,number)
   rotated = ent.bmodel and (ent.currentAngles[0] != 0 or ent.currentAngles[1] != 0 or ent.currentAngles[2] != 0)
   radius = 0.0
   if rotated then
-    corner = array(3,0.0)
-    for axis = 0 to 2
-      corner[axis] = cm.max(q.Q_fabs(ent.mins[axis]),q.Q_fabs(ent.maxs[axis]))
-    end for
-    radius = q.VectorLength(corner)
+    // Same binary32 dot product as VectorLength, without a temporary vec3.
+    cx=cm.max(q.Q_fabs(ent.mins[0]),q.Q_fabs(ent.maxs[0]))
+    cy=cm.max(q.Q_fabs(ent.mins[1]),q.Q_fabs(ent.maxs[1]))
+    cz=cm.max(q.Q_fabs(ent.mins[2]),q.Q_fabs(ent.maxs[2]))
+    radius=n.fsqrt(n.dot3(cx,cy,cz,cx,cy,cz))
   end if
   for axis = 0 to 2
     lo = ent.mins[axis]; hi = ent.maxs[axis]

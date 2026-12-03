@@ -23,6 +23,13 @@ function main(args)
   count=count+require(batch.commands.count==1 and len(batch.sourcePositions)==1,"fogged triangle becomes a retained overlay")
   fog.update(batch,catalog,[0.0,0.0,0.0],[1.0,0.0,0.0]);count=count+require(n.readI32(batch.commands.data,0)==319 and batch.commands.data[116]==63 and batch.commands.data[117]==127 and batch.commands.data[118]==191 and batch.commands.data[119]==255,"fog overlay binds lookup and writes opaque retail vertex color")
   count=count+require(near(n.bitsFloat(n.readU32(batch.commands.data,32)),25.0/800.0+1.0/512.0,0.00001) and near(n.bitsFloat(n.readU32(batch.commands.data,36)),31.0/32.0,0.00001),"fog overlay writes view-dependent lookup coordinates")
+  savedCommands=batch.commands;savedPositions=batch.sourcePositions;moved=Vertex([30.0,0.0,0.0]);refreshed=fog.refresh(batch,RenderData([Triangle([moved,b,c],1)]),catalog)
+  count=count+require(refreshed==batch and refreshed.commands==savedCommands and refreshed.sourcePositions==savedPositions and refreshed.sourcePositions[0][0]==moved.position and refreshed.commands.count==1,"same-size fog refresh reuses storage and replaces moving geometry")
+  count=count+require(near(n.bitsFloat(n.readU32(refreshed.commands.data,20)),30.0,0.00001),"retained fog command contains the new world position")
+  expanded=fog.refresh(refreshed,RenderData([Triangle([a,b,c],1),Triangle([moved,b,c],1)]),catalog)
+  count=count+require(expanded.commands.count==2 and expanded.commands.capacity>=2 and len(expanded.sourcePositions)==2,"fog refresh grows for newly visible fogged triangles")
+  cleared=fog.refresh(expanded,RenderData([Triangle([a,b,c],0)]),catalog)
+  count=count+require(cleared.commands.count==0 and len(cleared.sourcePositions)==0 and len(cleared.fogIndexes)==0,"fog refresh drops stale triangles after leaving a volume")
   sources=array(4096,void)
   for index=0 to 4095 sources[index]=Triangle([Vertex([index*1.0,0.0,0.0]),b,c],index%4-1) end for
   many=fog.build(RenderData(sources),catalog);ordered=many.commands.count==1024 and many.commands.capacity==1024 and len(many.sourcePositions)==1024 and len(many.fogIndexes)==1024

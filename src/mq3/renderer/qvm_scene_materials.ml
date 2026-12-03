@@ -109,6 +109,10 @@ struct Catalog
   shaderRemaps
   /// Decoded images reused across material and skin lookups.
   imageCache
+  /// Shader/surface lookup for the persistent binding records.
+  bindingIndex
+  /// Binding count represented by bindingIndex; rebuilds after count changes.
+  bindingIndexCount
 end struct
 
 /// Builtin material selector used to draw beam geometry.
@@ -346,12 +350,47 @@ function sameBinding(binding,triangle)
   shader=textKey(triangle.shaderName);surface=textKey(triangle.surfaceName)
   return binding.shaderHandle==triangle.shaderHandle and binding.customSkin==triangle.customSkin and binding.shaderName==shader and binding.surfaceName==surface
 end function
+
+// Scene triangle count can be much larger than the number of shader/surface
+// bindings. Keep the byte-exact comparison within each indexed bucket so
+// shader-handle and skin changes still select the correct binding.
+/// Add a binding to the shader/surface bucket index.
+/// @param index Retained two-level hash map updated in place.
+/// @param binding Binding record to index.
+function indexBinding(index,binding)
+  shader=textKey(binding.shaderName);surface=textKey(binding.surfaceName)
+  surfaces=index.get(shader)
+  if surfaces==void then surfaces=maps.HashMap.new();index.set(shader,surfaces) end if
+  candidates=surfaces.get(surface)
+  if candidates==void then candidates=[] end if
+  surfaces.set(surface,candidates+[binding])
+end function
+
+/// Return the catalog's binding index, rebuilding it after external changes.
+/// @param output Material catalog whose persistent index may be updated.
+function ensureBindingIndex(output)
+  if output.bindingIndex!=void and output.bindingIndexCount==len(output.bindings) then return output.bindingIndex end if
+  index=maps.HashMap.new()
+  for each binding in output.bindings indexBinding(index,binding) end for
+  output.bindingIndex=index;output.bindingIndexCount=len(output.bindings)
+  return index
+end function
+
+/// Return bindings with the same shader and surface names as a scene triangle.
+/// @param index Retained two-level hash map of binding records.
+/// @param triangle Scene triangle used to select a bucket.
+function bindingCandidates(index,triangle)
+  surfaces=index.get(textKey(triangle.shaderName))
+  if surfaces==void then return void end if
+  return surfaces.get(textKey(triangle.surfaceName))
+end function
 /// Updates `output.recentBinding` in `mq3.renderer.qvm_scene_materials.cachedBinding`; returns `-2`.
 /// @param output Mutable record or buffer; this call updates `output.recentBinding`.
 /// @param triangle Value forwarded as `triangle` to `mq3.renderer.qvm_scene_materials.sameBinding`.
 function cachedBinding(output,triangle)
   if sameBinding(output.recentBinding,triangle) then return output.recentBinding.materialIndex end if
-  for each binding in output.bindings if sameBinding(binding,triangle) then output.recentBinding=binding;return binding.materialIndex end if end for
+  candidates=bindingCandidates(ensureBindingIndex(output),triangle)
+  if candidates!=void then for each binding in candidates if sameBinding(binding,triangle) then output.recentBinding=binding;return binding.materialIndex end if end for end if
   return -2
 end function
 
@@ -373,10 +412,16 @@ end function
 /// @param triangle Record providing `triangle.shaderHandle`, `triangle.customSkin`, `triangle.shaderName`, `triangle.surfaceName`.
 /// @param index Value assigned to `binding.materialIndex`.
 function storeBinding(output,triangle,index)
-  for each binding in output.bindings
-    if sameBinding(binding,triangle) then binding.materialIndex=index;output.recentBinding=binding;return binding end if
-  end for
-  binding=Binding(triangle.shaderHandle,triangle.customSkin,textKey(triangle.shaderName),textKey(triangle.surfaceName),index);output.bindings=output.bindings+[binding];output.recentBinding=binding;return binding
+  binding=output.recentBinding
+  if not sameBinding(binding,triangle) then
+    binding=void;candidates=bindingCandidates(ensureBindingIndex(output),triangle)
+    if candidates!=void then for each candidate in candidates if sameBinding(candidate,triangle) then binding=candidate;break end if end for end if
+  end if
+  if binding!=void then binding.materialIndex=index;output.recentBinding=binding;return binding end if
+  binding=Binding(triangle.shaderHandle,triangle.customSkin,textKey(triangle.shaderName),textKey(triangle.surfaceName),index)
+  output.bindings=output.bindings+[binding];output.recentBinding=binding
+  indexBinding(output.bindingIndex,binding);output.bindingIndexCount=len(output.bindings)
+  return binding
 end function
 
 // R_AddMD3Surfaces only submits a projection-shadow draw surface when the
@@ -470,7 +515,7 @@ function buildIndexed(archive,triangles,assets,kinds,firstTextureSlot,maxTexture
   if len(assets)!=len(kinds) then return fail("asset registry length mismatch") end if
   if firstTextureSlot<0 or maxTextureSlots<0 then return fail("invalid texture slot range") end if
   if scripts==void or len(scripts)!=2 or scripts[0]==void then return fail("shared shader index is required") end if
-  output=Catalog(array(len(triangles),void),[],[],scripts[0],scripts[1],[],[],0,0,firstTextureSlot,void,shaderRemaps,materials.imageCache(archive));endSlot=firstTextureSlot+maxTextureSlots;triangleIndex=0
+  output=Catalog(array(len(triangles),void),[],[],scripts[0],scripts[1],[],[],0,0,firstTextureSlot,void,shaderRemaps,materials.imageCache(archive),void,-1);endSlot=firstTextureSlot+maxTextureSlots;triangleIndex=0
   for each triangle in triangles bindTriangle(output,triangle,triangleIndex,archive,assets,kinds,endSlot);triangleIndex=triangleIndex+1 end for
   return output
 end function

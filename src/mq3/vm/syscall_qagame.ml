@@ -119,11 +119,12 @@ end function
 function locateGameData(vm,base,host)
   if host.locateGameDataFn==void then return unavailable("locate game data") end if
   entityCount=arg(vm,base,2);entityStride=arg(vm,base,3);clientStride=arg(vm,base,5)
-  if entityCount<0 or entityStride<=0 or clientStride<=0 then return error(3421,"qagame syscall: invalid game-data layout") end if
+  if entityCount<0 or entityStride<516 or clientStride<=0 then return error(3421,"qagame syscall: invalid game-data layout") end if
   entityBytes=entityCount*entityStride
   entities=common.pointer(vm,arg(vm,base,1),entityBytes,"gentity array")
   clients=opaque(vm,arg(vm,base,4),"playerState array")
-  host.locateGameDataFn(host.context,entities,entityCount,entityStride,clients,clientStride)
+  located=host.locateGameDataFn(host.context,entities,entityCount,entityStride,clients,clientStride)
+  if located is error then return located end if
   return 0
 end function
 
@@ -170,7 +171,8 @@ end function
 /// @param host Record exposing `setBrushModelFn`, `context`.
 function brushModel(vm,base,host)
   if host.setBrushModelFn==void then return unavailable("brush model") end if
-  host.setBrushModelFn(host.context,opaque(vm,arg(vm,base,1),"gentity"),common.readString(vm,arg(vm,base,2)))
+  result=host.setBrushModelFn(host.context,opaque(vm,arg(vm,base,1),"gentity"),common.readString(vm,arg(vm,base,2)))
+  if result is error then return result end if
   return 0
 end function
 
@@ -202,7 +204,7 @@ end function
 function entityLink(vm,base,host,isLink)
   callback=host.unlinkEntityFn;if isLink then callback=host.linkEntityFn end if
   if callback==void then return unavailable("entity link") end if
-  callback(host.context,opaque(vm,arg(vm,base,1),"gentity"));return 0
+  result=callback(host.context,opaque(vm,arg(vm,base,1),"gentity"));if result is error then return result end if;return 0
 end function
 
 /// Compute entity token in vm.syscall_qagame; the normal completion returns `0`.

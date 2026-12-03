@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from test_desktop_video_retail import MAIN_MENU, find_window, press, user32, wait_for
+from test_desktop_video_retail import MAIN_MENU, find_window, fullscreen, press, user32, wait_for
 from toolchain import ROOT
 
 
@@ -56,9 +56,12 @@ def main() -> None:
             try:
                 hwnd = wait_for(process, lambda: find_window(process.pid,
                     lambda title: title.endswith("Original QVM q3dm0")), "local match")
+                match_hwnd = hwnd
                 press(hwnd, 0x78)  # F9: the postgame menu's disconnect; levelselect command.
                 hwnd = wait_for(process, lambda: find_window(process.pid,
                     lambda title: title == MAIN_MENU), "level selection")
+                if args.fullscreen and (hwnd != match_hwnd or not fullscreen(hwnd)):
+                    raise RuntimeError("return to the menu recreated or windowed the fullscreen match")
                 press(hwnd, 0x1B)  # Back pops the only menu from the QVM stack.
                 time.sleep(0.5)
                 press(hwnd, 0x79)  # F10 may run its quit binding only if the UI catcher stayed off.

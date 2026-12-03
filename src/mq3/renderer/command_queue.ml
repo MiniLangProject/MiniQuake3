@@ -44,7 +44,7 @@ struct Command
   /// Resolved shader record or handle used for this drawing operation.
   shader
 end struct
-/// Data record for `mq3.renderer.command_queue.Queue`; groups `commands`, `used`, `registered`, `shaderFn`, `shaderContext`, `commandList`.
+/// Data record for `mq3.renderer.command_queue.Queue`; groups `commands`, `used`, `registered`, `shaderFn`, `shaderContext`, `commandList`, `dropped`.
 struct Queue
   /// Operations or drawing commands queued by this record.
   commands
@@ -58,6 +58,8 @@ struct Queue
   shaderContext
   /// Serialized render-command list backing the queue.
   commandList
+  /// Commands rejected by the fixed byte limit since the last frame reset.
+  dropped
 end struct
 /// Callback table for `mq3.renderer.command_queue.Services`; exposes `set2DFn`, `endSurfaceFn`, `beginSurfaceFn`, `quadFn`, `drawBufferFn`, `clearFn`, and 4 further fields.
 struct Services
@@ -105,10 +107,10 @@ end struct
 function fail(message) return error(7260,"render commands: "+message) end function
 /// Constructs `mq3.renderer.command_queue.Services` with `set2DFn` = `void`, `endSurfaceFn` = `void`, `beginSurfaceFn` = `void`, `quadFn` = `void` and the supplied remaining values.
 function services() return Services(void,void,void,void,void,void,void,void,void,void) end function
-/// Constructs `mq3.renderer.command_queue.Queue` with `commands` = `[]`, `used` = `0`, `registered` = `true`, `commandList` = `void` and the supplied remaining values.
+/// Constructs `mq3.renderer.command_queue.Queue` with an empty command stream and no dropped commands.
 /// @param shaderFn Initial value for `mq3.renderer.command_queue.Queue.shaderFn`.
 /// @param shaderContext Initial value for `mq3.renderer.command_queue.Queue.shaderContext`.
-function create(shaderFn,shaderContext) return Queue([],0,true,shaderFn,shaderContext,void) end function
+function create(shaderFn,shaderContext) return Queue([],0,true,shaderFn,shaderContext,void,0) end function
 // Productive QVM drawing emits dozens to hundreds of commands each frame.
 // Repeated array concatenation is quadratic in MiniLang, so accumulate into a
 // geometric std list and expose the exact legacy array once the QVM returns.
@@ -117,12 +119,15 @@ function create(shaderFn,shaderContext) return Queue([],0,true,shaderFn,shaderCo
 /// @param capacity Argument 1 supplied to `std.ds.list.List.withCapacity`.
 function createFast(shaderFn,shaderContext,capacity)
   if capacity<1 then capacity=1 end if
-  return Queue([],0,true,shaderFn,shaderContext,lists.List.withCapacity(capacity))
+  return Queue([],0,true,shaderFn,shaderContext,lists.List.withCapacity(capacity),0)
 end function
 /// Updates `queue.commands` in `mq3.renderer.command_queue.snapshot`; returns `queue.commands`.
 /// @param queue Mutable record or buffer; this call updates `queue.commands`.
 function snapshot(queue)
   if queue==void then return fail("missing queue") end if
+  // QVM renderer syscalls return integers, so a rejected command can otherwise
+  // be ignored by the caller. Report the incomplete frame once at its boundary.
+  if queue.dropped>0 then return fail("command buffer overflow: "+str(queue.dropped)+" commands dropped") end if
   if queue.commandList!=void then queue.commands=queue.commandList.toArray() end if
   return queue.commands
 end function
@@ -145,6 +150,7 @@ function allocate(queue,bytes)
   // R_GetCommandBuffer always reserves four bytes for RC_END_OF_LIST.
   if queue.used+bytes+END_COMMAND_BYTES>MAX_RENDER_COMMANDS then
     if bytes>MAX_RENDER_COMMANDS-END_COMMAND_BYTES then return fail("bad size "+str(bytes)) end if
+    queue.dropped=queue.dropped+1
     return false
   end if
   queue.used=queue.used+bytes
@@ -278,6 +284,7 @@ end function
 function execute(state,queue)
   if state==void or queue==void then return fail("missing backend or queue") end if
   executed=0;commands=snapshot(queue)
+  if commands is error then return commands end if
   for each command in commands
     if command.id==RC_SET_COLOR then executeSetColor(state,command)
     else if command.id==RC_STRETCH_PIC then executeStretchPic(state,command)
@@ -291,6 +298,6 @@ function execute(state,queue)
   return executed
 end function
 
-/// Updates `queue.commands`, `queue.used` in `mq3.renderer.command_queue.reset`.
-/// @param queue Mutable record or buffer; this call updates `queue.commands`, `queue.used`.
-function reset(queue) queue.commands=[];if queue.commandList!=void then queue.commandList.clear() end if;queue.used=0 end function
+/// Updates `queue.commands`, `queue.used`, and `queue.dropped` in `mq3.renderer.command_queue.reset`.
+/// @param queue Mutable record or buffer; this call clears the frame command stream and overflow state.
+function reset(queue) queue.commands=[];if queue.commandList!=void then queue.commandList.clear() end if;queue.used=0;queue.dropped=0 end function

@@ -8,7 +8,6 @@ import mq3.renderer.playable_materials as materials
 import mq3.renderer.shader_parser as shaderParser
 import mq3.platform.playable_window as window
 import mq3.platform.playable_multitexture as multitexture
-import mq3.client.playable_viewer as viewer
 
 /// Byte stride of one fog record in the BSP fog lump.
 const FOG_STRIDE=72
@@ -184,22 +183,45 @@ end function
 /// @param forward Value forwarded as `forward` to `mq3.renderer.playable_fog.coordinates`.
 function density(fog,position,viewOrigin,forward) uv=coordinates(fog,position,viewOrigin,forward);return fogFactor(uv[0],uv[1]) end function
 
-/// Builds `mq3.renderer.playable_fog.FogBatch` after updating `positions[output]`, `indexes[output]`.
+/// Refreshes fog geometry in retained storage, including when fog membership
+/// or the visible triangle order changes between frames.
+/// @param previous Existing fog batch to reuse when its capacity is sufficient.
 /// @param renderData Record providing `renderData.triangles`.
 /// @param catalog Record providing `catalog.fogs`.
-function build(renderData,catalog)
+function refresh(previous,renderData,catalog)
   if renderData==void or catalog==void then return fail("render data and fog catalog are required") end if
   count=0;for each triangle in renderData.triangles if triangle.fogIndex>0 and triangle.fogIndex<len(catalog.fogs) then count=count+1 end if end for
-  capacity=count;if capacity<1 then capacity=1 end if;commands=window.createTriangleBatch(capacity);positions=array(count,void);indexes=array(count,0);output=0;zero=[0.0,0.0];clear=[255,255,255,0]
+  capacity=count;if capacity<1 then capacity=1 end if;commands=void;positions=void;indexes=void
+  if previous==void then
+    commands=window.createTriangleBatch(capacity);positions=array(count,void);indexes=array(count,0)
+  else
+    commands=previous.commands
+    if commands.capacity<capacity then commands=window.createTriangleBatch(capacity) else commands=window.resetTriangleBatch(commands) end if
+    positions=previous.sourcePositions;indexes=previous.fogIndexes
+    if len(positions)!=count then positions=array(count,void);indexes=array(count,0) end if
+  end if
+  output=0;zero=[0.0,0.0];clear=[255,255,255,0]
   for each triangle in renderData.triangles
     if triangle.fogIndex>0 and triangle.fogIndex<len(catalog.fogs) then
       a=triangle.vertices[0];b=triangle.vertices[1];c=triangle.vertices[2]
-      commands=window.appendSingleTextureTriangleColored(commands,-1,viewer.ScreenPoint(a.position[0],a.position[1],a.position[2]),zero,1.0,clear,viewer.ScreenPoint(b.position[0],b.position[1],b.position[2]),zero,1.0,clear,viewer.ScreenPoint(c.position[0],c.position[1],c.position[2]),zero,1.0,clear,255,255,255)
-      positions[output]=[a.position,b.position,c.position];indexes[output]=triangle.fogIndex;output=output+1
+      // The vertices already carry world-position arrays.  The native writer
+      // packs all three at once and avoids three temporary ScreenPoint records.
+      commands=window.appendSingleTextureTrianglePositionColored(commands,-1,a.position,zero,1.0,clear,b.position,zero,1.0,clear,c.position,zero,1.0,clear,255,255,255)
+      if commands is error then return commands end if
+      if positions[output]==void then positions[output]=[a.position,b.position,c.position]
+      else positions[output][0]=a.position;positions[output][1]=b.position;positions[output][2]=c.position end if
+      indexes[output]=triangle.fogIndex;output=output+1
     end if
   end for
-  return FogBatch(commands,positions,indexes)
+  if previous==void then return FogBatch(commands,positions,indexes) end if
+  previous.commands=commands;previous.sourcePositions=positions;previous.fogIndexes=indexes
+  return previous
 end function
+
+/// Builds a fresh fog batch for a new view or standalone caller.
+/// @param renderData Record providing `renderData.triangles`.
+/// @param catalog Record providing `catalog.fogs`.
+function build(renderData,catalog) return refresh(void,renderData,catalog) end function
 
 /// Computes `update` from `batch.commands.count` using `mq3.compat.numeric.trunc32`, `mq3.platform.playable_window.writeBatchI32`, `mq3.renderer.playable_fog.coordinates`.
 /// @param batch Record providing `batch.commands`, `batch.fogIndexes`, `batch.sourcePositions`.
