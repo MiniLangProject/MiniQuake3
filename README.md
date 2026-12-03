@@ -177,7 +177,11 @@ git submodule update --init --recursive
 
 `build_release.py` downloads the **pinned MiniLang 1.3.19 Windows package**,
 checks both the package and compiler SHA-256, rebuilds the native bridges, and
-builds the engine and original QVMs. The compiler and standard library are
+builds the engine and original QVMs. The playable `build/MiniQuake3.exe` is
+packed with MiniLang's built-in LZ4 executable packer after its Windows GUI
+subsystem is set; no external packer is required. Packing reduces the file
+size, with a one-time decompression cost at startup. Test executables built
+through the same script remain unpacked. The compiler and standard library are
 isolated under `build/toolchains/`; the historical `artifacts/toolchain/` and
 `docs/reference/toolchain.json` are **not overwritten**. Build input hashes and
 logs are retained under `build/`.

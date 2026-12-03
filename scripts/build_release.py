@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 
@@ -138,7 +139,8 @@ def main() -> int:
                  *(PLAYABLE_RUNTIME_FLAGS if gui else TEST_RUNTIME_FLAGS)]
         inputs = {"mode": "published-release", "release": RELEASE,
                   "package_sha256": PACKAGE_SHA256, "compiler": sha(compiler),
-                  "subsystem": "windows" if gui else "console", "flags": flags,
+                  "subsystem": "windows" if gui else "console",
+                  "packing": "minilang-lz4" if gui else "none", "flags": flags,
                   "sources": {p.relative_to(ROOT).as_posix(): sha(p) for p in sorted((ROOT / "src").rglob("*.ml"))},
                   "entrypoint": {"path": str(source), "sha256": sha(source)},
                   "stdlib": {p.relative_to(library_root).as_posix(): sha(p) for p in sorted((library_root / "std").rglob("*.ml"))}}
@@ -149,6 +151,13 @@ def main() -> int:
                     log=output / (target.name + ".compile.log"), timeout=900)
                 if gui:
                     set_pe_windows_subsystem(target)
+                    # Pack after the subsystem edit so MiniLang validates and
+                    # restores the exact GUI executable, including its header.
+                    with tempfile.TemporaryDirectory(prefix="miniquake3-pack-", dir=target.parent) as temp_dir:
+                        packed = Path(temp_dir) / target.name
+                        run([compiler, "--pack-exe", target, packed], output,
+                            log=output / (target.name + ".pack.log"), timeout=900)
+                        packed.replace(target)
                 stamp.write_text(json.dumps({"inputs": inputs, "binary": sha(target)}, indent=2) + "\n", encoding="utf-8")
             if gui:
                 qvms = output / "reference/qvms"
@@ -159,7 +168,9 @@ def main() -> int:
                 packaged.mkdir(exist_ok=True)
                 for name in names:
                     shutil.copy2(qvms / name, packaged / name)
-    print(f"Built {target.name} with MiniLang {RELEASE}; historical frozen toolchain unchanged.")
+    print(f"Built {target.name} with MiniLang {RELEASE}" +
+          (" and built-in LZ4 packing" if gui else "") +
+          "; historical frozen toolchain unchanged.")
     return 0
 
 
