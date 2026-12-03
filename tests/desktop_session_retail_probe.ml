@@ -43,6 +43,15 @@ function main(args)
   game=match.bootWithQvmsSettingsNamed(archive,map,"q3dm0",1000,qvms,original.settings)
   connected=match.connectLocal(game,0)
   attached=desktop.attach(game,original)
+  game.context.soundCommands=[]
+  match.executeClientConsole(game,"play sound/player/announce/sarge.wav")
+  if len(game.context.soundCommands)!=1 or game.context.soundCommands[0].kind!="local" then return fail("play did not produce a local bot announcement") end if
+  handle=game.context.soundCommands[0].handle
+  if handle<=0 or game.context.assets[handle-1]!="sound/player/announce/sarge.wav" then return fail("bot announcement sound was not registered") end if
+  pending=game.context.pendingClientCommands.len()
+  match.executeClientConsole(game,"cmd say ready")
+  if game.context.pendingClientCommands.len()!=pending+1 or game.context.pendingClientCommands.toArray()[pending]!="say ready" then return fail("cmd did not forward only its arguments") end if
+  game.context.pendingClientCommands.clear()
   // A rendering failure may abort the match before capture. The disconnected
   // host must still have the last complete settings snapshot for recovery.
   if original.settings==void then return fail("match attach discarded the recoverable settings snapshot") end if

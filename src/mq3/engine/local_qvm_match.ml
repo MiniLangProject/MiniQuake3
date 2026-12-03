@@ -833,14 +833,16 @@ function sendServerCommand(context,client,text)
     else for index=0 to len(context.clientStates)-1 if context.clientStates[index]==2 then botServerBridge.queueConsoleMessage(context.botServer,index,text) end if end for end if
   end if;return void
 end function
-/// Store a game configstring and notify the running local cgame when the score leader changes.
+/// Store a game configstring and notify the running local cgame of every change.
+/// Player configstrings can arrive after CG_INIT when Start Server adds bots;
+/// without the reliable cs command their names and models remain stale.
 /// @param context Record exposing `configstrings`.
 /// @param index Index used in `(index >= 0)` and `(index < MAX_CONFIGSTRINGS)`.
 /// @param text Text operand used by `setConfigstring`; its reads are shown in the implementation.
 function setConfigstring(context,index,text)
   if index<0 or index>=MAX_CONFIGSTRINGS or context.configstrings[index]==text then return void end if
   context.configstrings[index]=text
-  if context.latestSnapshot!=void and (index==nativeCgameServercmds.CS_SCORES1 or index==nativeCgameServercmds.CS_SCORES2) then
+  if context.latestSnapshot!=void then
     serverCommandStream.queue(context.cgameServerCommands,serverInit.quoteCommand("cs",index,text))
   end if
   return void
@@ -1827,7 +1829,9 @@ function bootConfiguredNamedModeSettings(archive,map,now,qvmRoot,botsEnabled,map
   maxClients=serverInit.SV_BoundMaxClients(serverLifecycle,1)
   context.clientStates=array(maxClients,0)
   context.elementaryActions=elementaryActions.create(maxClients,botClientCommand,context)
-  context.aiCharacters=aiCharacters.create(maxClients,context,botCharacterRead)
+  // The original botlib has MAX_CLIENTS character handles even on a small
+  // server. Skill interpolation caches several handles for each live bot.
+  context.aiCharacters=aiCharacters.create(MAX_CLIENTS,context,botCharacterRead)
   context.aiItemWeights=aiItemWeights.create(context,botCharacterRead)
   aiItemWeights.setQvmInventoryLayout(context.aiItemWeights,true)
   context.aiLevelItems=aiLevelItems.create(context.aiItemWeights)

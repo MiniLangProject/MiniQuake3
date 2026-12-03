@@ -329,6 +329,28 @@ function stopMusicCommand(commandState,session)
   return true
 end function
 
+/// Play each named sound locally, as the original client does for bot entrance announcements.
+/// The shared asset table lets the normal audio catalog resolve newly requested WAV files.
+function playCommand(commandState,session)
+  context=commandState.context.context
+  for index=1 to commands.argc(commandState)-1
+    name=commands.argv(commandState,index)
+    if name!="" then
+      handle=match.uiRegisterSound(context,name,false)
+      match.uiLocalSound(context,handle,6)
+    end if
+  end for
+  return true
+end function
+
+/// Forward the arguments after `cmd` to the connected game server.
+function forwardToServerCommand(commandState,session)
+  value=commandState.context
+  if value.game==void and value.context.serverStream==void then commands.emit(commandState,"Not connected to a server.\n");return true end if
+  if commands.argc(commandState)>1 then match.sendClientCommand(value.context,commands.args(commandState)) end if
+  return true
+end function
+
 /// Updates `session.target`, `session.action` during desktop session `streamCommand`.
 /// @param commandState commandState record passed to the desktop session helper calls.
 /// @param session Mutable desktop session record/storage; this routine assigns `session.target`, `session.action`.
@@ -358,7 +380,7 @@ function attach(state,session)
   if session.notice!="" then
     cvar.set(context.cvars,"com_errorMessage",session.notice);session.notice=""
   end if
-  handlers=[["map",mapCommand],["spmap",mapCommand],["devmap",mapCommand],["spdevmap",mapCommand],["map_restart",restartCommand],["disconnect",disconnectCommand],["cinematic",cinematicCommand],["levelselect",levelselectCommand],["quit",quitCommand],["vid_restart",videoCommand],["music",musicCommand],["stopmusic",stopMusicCommand],["connect",streamCommand],["demo",streamCommand],["fs_restart",restartFilesystem]]
+  handlers=[["map",mapCommand],["spmap",mapCommand],["devmap",mapCommand],["spdevmap",mapCommand],["map_restart",restartCommand],["disconnect",disconnectCommand],["cinematic",cinematicCommand],["levelselect",levelselectCommand],["quit",quitCommand],["vid_restart",videoCommand],["music",musicCommand],["stopmusic",stopMusicCommand],["play",playCommand],["cmd",forwardToServerCommand],["connect",streamCommand],["demo",streamCommand],["fs_restart",restartFilesystem]]
   for each handler in handlers
     if not commands.addContextCommand(commandState,handler[0],handler[1],session) then return error(7688,"Desktop command already registered: "+handler[0]) end if
   end for

@@ -283,6 +283,7 @@ python scripts/test_desktop_session_retail.py --data-root build --published
 python scripts/test_desktop_cinematic_retail.py --data-root build
 $env:MQ3_BUILD_TOOLCHAIN = "release"
 python scripts/test_singleplayer_bot_retail.py --data-root build
+python scripts/test_multiplayer_three_bots.py --data-root build
 python scripts/test_all_retail_levels.py --data-root build
 python scripts/test_all_retail_bots.py --data-root build
 Remove-Item Env:MQ3_BUILD_TOOLCHAIN
