@@ -78,6 +78,8 @@ function main(args)
   count=count+require(selection.getLevelItemGoal(runtime,101,"Armor",resultGoal)==202 and resultGoal.number==202,"level-item lookup resumes after supplied list number")
   count=count+require(selection.getLevelItemGoal(runtime,999,"Health",resultGoal)==-1 and selection.getLevelItemGoal(runtime,303,"Ammo",resultGoal)==-1,"level-item continuation and NOTBOT filtering match Baseq3")
   armor.timeout=12.0;count=count+require(selection.getLevelItemGoal(runtime,-1,"Armor",resultGoal)==202 and resultGoal.flags==(selection.GFL_ITEM|selection.GFL_DROPPED),"level lookup marks dropped items")
+  level.levelItems=[];count=count+require(selection.getLevelItemGoal(runtime,101,"Health",resultGoal)==-1,"continuation on empty item list returns no goal")
+  level.levelItems=[health,armor,blocked]
 
   visible=makeSelectionGoal(7,10,22,selection.GFL_ITEM);visible.origin=[10.0,20.0,30.0];visible.mins=[-2.0,-4.0,-6.0]
   count=count+require(selection.itemGoalInVisButNotVisible(runtime,3,[0.0,0.0,0.0],[90.0,0.0,0.0],visible),"visible stale item reports entity desynchronization")
@@ -95,6 +97,10 @@ function main(args)
   selection.interbreedGoalFuzzyLogic(runtime,first,second,child)
   count=count+require(outChild[0].weight==30.0,"released child-recursion bug uses parent two twice")
   count=count+require(outTop[1].weight==4.0 and outTop[1].minWeight==4.0 and outTop[1].maxWeight==4.0,"balance average preserves released min/max comparisons")
+  resources.goalState(pools,first).itemWeightConfig=weights.WeightConfig("empty-a",[])
+  resources.goalState(pools,second).itemWeightConfig=weights.WeightConfig("empty-b",[])
+  resources.goalState(pools,child).itemWeightConfig=weights.WeightConfig("empty-c",[])
+  count=count+require(selection.interbreedGoalFuzzyLogic(runtime,first,second,child)==0,"interbreeding three empty weight profiles is a no-op")
 
   selection.setRandomSeed(runtime,1);mutating=weights.Separator(0,1,weights.WT_BALANCE,10.0,0.0,20.0,void);resources.goalState(pools,first).itemWeightConfig=weights.WeightConfig("mutate",[weights.Weight("x",[mutating])])
   count=count+require(selection.mutateGoalFuzzyLogic(runtime,first,99.0)==0 and n.floatBits(mutating.weight)==0x4148b1d2,"mutation follows native rand and ignores range")

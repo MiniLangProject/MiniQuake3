@@ -9,7 +9,7 @@ from toolchain import ROOT, msvc_env, run
 
 def build(source: str, output: str) -> Path:
     subprocess.run(
-        [sys.executable, ROOT / "scripts/build.py", "--source", source, "--output", output],
+        [sys.executable, ROOT / "scripts/build_release.py", "--source", source, "--output", output],
         cwd=ROOT,
         check=True,
     )
@@ -38,7 +38,7 @@ def main() -> int:
         [build("tests/ai_goal_selection_contracts.ml", "ai_goal_selection_contracts.exe")],
         ROOT / "build",
     ).strip()
-    expected_mini = "PASS: 34 AI goal-selection contracts opcodes=535,536,538,539,545,564-566"
+    expected_mini = "PASS: 36 AI goal-selection contracts opcodes=535,536,538,539,545,564-566"
     if mini != expected_mini:
         raise RuntimeError(mini)
     print(observed)

@@ -490,8 +490,12 @@ function portalIndex(map,index) at=recordOffset(map,LUMP_PORTALINDEX,index);if a
 function cluster(map,index) at=recordOffset(map,LUMP_CLUSTERS,index);if at is error then return at end if;return Cluster(i32(map.data,at,"cluster area count"),i32(map.data,at+4,"cluster reachability count"),i32(map.data,at+8,"cluster portal count"),i32(map.data,at+12,"cluster first portal")) end function
 
 /// Validate topology in format.aas; the normal completion returns `true`.
+/// Reject maps without the reserved area-zero record before bot routing starts.
 /// @param map Record exposing `counts`.
 function validateTopology(map)
+  // Area zero is the reserved "no area" slot. A file without even that
+  // slot cannot initialize bot routing and must fail at the format boundary.
+  if map.counts[LUMP_AREAS]==0 then return fail("map has no areas") end if
   if map.counts[LUMP_AREAS]!=map.counts[LUMP_AREASETTINGS] then return fail("area/settings count mismatch") end if
   if map.counts[LUMP_EDGES]>0 then for index=0 to map.counts[LUMP_EDGES]-1 value=edge(map,index);if value[0]<0 or value[0]>=map.counts[LUMP_VERTEXES] or value[1]<0 or value[1]>=map.counts[LUMP_VERTEXES] then return fail("edge vertex outside vertex lump") end if end for end if
   if map.counts[LUMP_EDGEINDEX]>0 then for index=0 to map.counts[LUMP_EDGEINDEX]-1 check=signedReference(edgeIndex(map,index),map.counts[LUMP_EDGES],"edge");if check is error then return check end if end for end if
@@ -509,6 +513,7 @@ function validateTopology(map)
 end function
 
 /// Load aas in format.aas; the normal completion returns `map`.
+/// A zero-area file is rejected as invalid navigation data.
 /// @param data Data passed as `data` to `mq3.format.aas.i32`.
 function load(data)
   if data==void or typeof(data)!="bytes" or len(data)<HEADER_SIZE then return fail("truncated header") end if

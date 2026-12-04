@@ -30,6 +30,7 @@ function main(args)
   count=count+req(quad.color==[63,31,127,255] and state.renders==1,"flare color truncation")
   count=count+req(near(320-quad.positions[0][0],91.2),"flare viewport size formula")
   inside=flares.Light([5.0,0.0,0.0],[1.0,0.0,0.0]);outside=flares.Light([100.0,0.0,0.0],[0.0,1.0,0.0]);state.frameSceneNum=4;state.frameCount=2;state.time=3000;before=len(state.active);lights=flares.RB_AddDlightFlares(state,[inside,outside]);count=count+req(lights==2 and len(state.active)==before+2,"RB_AddDlightFlares")
+  before=len(state.active);count=count+req(flares.RB_AddDlightFlares(state,[])==0 and len(state.active)==before,"enabled flares accept a frame without dynamic lights")
   newest=state.slots[state.active[0]];next=state.slots[state.active[1]];count=count+req((newest.fogNum==0 and next.fogNum==1) or (newest.fogNum==1 and next.fogNum==0),"dynamic light fog assignment")
   state.enabled=false;count=count+req(flares.RB_AddDlightFlares(state,[inside])==0,"r_flares disables dlights");state.enabled=true
   renderState=makeState();renderState.frameCount=1;renderState.frameSceneNum=0;renderState.time=1000;visible=flares.RB_AddFlare(renderState,"visible",0,[100.0,0.0,0.0],[1.0,1.0,1.0],void);depths=array(128,0.0);depths[visible.slot]=100.0;drawn=flares.RB_RenderFlares(renderState,depths)

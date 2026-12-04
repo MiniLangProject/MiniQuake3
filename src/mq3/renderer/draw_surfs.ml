@@ -120,7 +120,7 @@ end function
 function values(queue)
   if queue==void then return fail("missing queue") end if
   limit=count(queue);result=array(limit,void)
-  for index=0 to limit-1 result[index]=queue.drawSurfs[index] end for
+  if limit>0 then for index=0 to limit-1 result[index]=queue.drawSurfs[index] end for end if
   return result
 end function
 
@@ -149,6 +149,6 @@ end function
 function sortQueue(queue)
   list=values(queue);if list is error then return list end if
   list=sortStable(list);if list is error then return list end if
-  for index=0 to len(list)-1 queue.drawSurfs[index]=list[index] end for
+  if len(list)>0 then for index=0 to len(list)-1 queue.drawSurfs[index]=list[index] end for end if
   return list
 end function

@@ -107,6 +107,64 @@ API int mq3_user_resolve(const unsigned char *root,int rootLength,const unsigned
     if (!user_path(root,rootLength,name,nameLength,path,0)) return -1;
     return wide_to_utf8(path,output,capacity);
 }
+/* Admit a QVM writer only when its destination can be replaced. This may
+ * create parent directories, but never truncates or publishes the target.
+ * A delete-on-close probe checks the same directory used by atomic writes. */
+API int mq3_user_preflight_write(const unsigned char *root,int rootLength,const unsigned char *name,int nameLength) {
+    wchar_t path[32768], temporary[32768];
+    DWORD attributes;
+    HANDLE target, probe;
+    int attempt;
+    if (!user_path(root,rootLength,name,nameLength,path,1)) return 0;
+    attributes=GetFileAttributesW(path);
+    if (attributes!=INVALID_FILE_ATTRIBUTES) {
+        if (attributes&FILE_ATTRIBUTE_READONLY) return 0;
+        target=CreateFileW(path,DELETE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                           NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+        if (target==INVALID_HANDLE_VALUE) return 0;
+        if (!CloseHandle(target)) return 0;
+    } else if (GetLastError()!=ERROR_FILE_NOT_FOUND && GetLastError()!=ERROR_PATH_NOT_FOUND) return 0;
+    for (attempt=0;attempt<16;++attempt) {
+        if (_snwprintf_s(temporary,_countof(temporary),_TRUNCATE,L"%ls.mq3-%lu-%lu.tmp",path,
+                         (unsigned long)GetCurrentProcessId(),
+                         (unsigned long)InterlockedIncrement(&userTempSerial))<0) return 0;
+        probe=CreateFileW(temporary,GENERIC_WRITE|DELETE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                          NULL,CREATE_NEW,FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE,NULL);
+        if (probe!=INVALID_HANDLE_VALUE) return CloseHandle(probe)!=0;
+        if (GetLastError()!=ERROR_FILE_EXISTS && GetLastError()!=ERROR_ALREADY_EXISTS) return 0;
+    }
+    return 0;
+}
+/* FS_APPEND_SYNC is used for the game log. Keep its file handle short-lived,
+ * serialize each append with other writers, and flush only the new bytes.
+ * Score/config replacements still use mq3_user_write_atomic below. */
+API int mq3_user_append_sync(const unsigned char *root,int rootLength,const unsigned char *name,int nameLength,
+                             const unsigned char *data,int length) {
+    wchar_t path[32768];
+    HANDLE file;
+    LARGE_INTEGER zero, original;
+    DWORD written=0;
+    int ok;
+    if (length<0 || length>64*1024*1024 || (length && !data) ||
+        !user_path(root,rootLength,name,nameLength,path,1)) return 0;
+    file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,OPEN_ALWAYS,
+                     FILE_ATTRIBUTE_NORMAL|FILE_FLAG_WRITE_THROUGH,NULL);
+    if (file==INVALID_HANDLE_VALUE) return 0;
+    zero.QuadPart=0;
+    if (!SetFilePointerEx(file,zero,&original,FILE_END) ||
+        original.QuadPart>64*1024*1024-length) { CloseHandle(file); return 0; }
+    ok=(!length || (WriteFile(file,data,(DWORD)length,&written,NULL) && written==(DWORD)length)) &&
+       FlushFileBuffers(file);
+    if (!ok) {
+        /* A failed short write must not leave a partial log line behind when
+         * the underlying volume still accepts a size rollback. */
+        if (SetFilePointerEx(file,original,NULL,FILE_BEGIN)) {
+            if (SetEndOfFile(file)) (void)FlushFileBuffers(file);
+        }
+    }
+    if (!CloseHandle(file)) ok=0;
+    return ok;
+}
 API int mq3_user_write_atomic(const unsigned char *root,int rootLength,const unsigned char *name,int nameLength,const unsigned char *data,int length) {
     wchar_t path[32768], temporary[32768]; HANDLE file=INVALID_HANDLE_VALUE;
     DWORD written=0; int attempt, ok=0;

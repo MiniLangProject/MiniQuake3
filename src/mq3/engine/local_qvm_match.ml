@@ -104,7 +104,7 @@ import mq3.vm.cgame_collision_cache as cgameCollisionCache
 import mq3.renderer.qvm_scene_geometry as qvmSceneGeometry
 import mq3.renderer.shader_remap as shaderRemap
 import mq3.renderer.pvs_query as rendererPvs
-import mq3.qcommon.memory_file_seek as memoryFileSeek
+import mq3.engine.user_files as userFiles
 import mq3.format.md3 as md3
 import mq3.vm.font_abi as fontAbi
 import mq3.vm.pc_parser as pcParser
@@ -184,15 +184,25 @@ const R_CURRENTANGLES=500
 /// Byte offset of the owner entity number field in the QVM shared-entity record.
 const R_OWNERNUM=512
 
-/// FileCursor record for engine.local_qvm_match, containing `data`, `offset`, `writePath`.
+/// FileCursor record for engine.local_qvm_match. Writable data stays private
+/// until close so an interrupted QVM write cannot truncate a saved score.
 struct FileCursor
   /// Buffered contents of the file opened through the VM filesystem traps.
   data
   /// Byte offset of the current cursor or data range.
   offset
+  /// Logical byte length; data may have extra capacity while a writer is open.
+  size
   /// Destination path used when the file cursor is closed or flushed.
   writePath
+  root
+  name
+  mode
+  dirty
+  failed
 end struct
+/// Match the 64 MiB limit of the native atomic user-file writer.
+const MAX_QVM_WRITE_BYTES=67108864
 /// Refdef record for engine.local_qvm_match, containing `x`, `y`, `width`, `height`, `fovX`, `fovY`, and 5 further fields.
 struct Refdef
   /// Horizontal position of the view or drawing rectangle, in pixels.
@@ -724,14 +734,16 @@ function desktopFilePath(root,name)
   end for
   return fs.joinPath(root,relative)
 end function
-/// Open file in engine.local_qvm_match; the normal completion returns `common.OpenResult(handle, len(data))`.
+/// Open a VM file. Writable handles stage their data until close; append-sync
+/// additionally publishes each completed write. The native user-file boundary
+/// validates names and creates missing parent directories on publication.
 ///
 /// Direct state writes: `context.files`, `context.nextFile`.
 /// @param context Record exposing `archive`, `serverStream`, `uiLanCacheHost`, `files`, `nextFile`. Updated in place: `files`, `nextFile`.
 /// @param name Name passed as `name` to `mq3.format.pk3.read`.
 /// @param mode Mode used in `(mode < 1)` and `(mode > 3)`.
 function openFile(context,name,mode)
-  data=bytes(0,0);writePath=""
+  data=bytes(0,0);writePath="";root="";dirty=false;directSync=false;previousSize=0
   if mode==0 then
     data=try(pk3.read(context.archive,name))
     if data is error then
@@ -747,15 +759,36 @@ function openFile(context,name,mode)
     end if
   else
     if mode<1 or mode>3 then return common.OpenResult(0,-1) end if
-    writePath=desktopFilePath(context.uiLanCacheHost.context.root,name)
+    root=context.uiLanCacheHost.context.root
+    writePath=desktopFilePath(root,name)
     lower=strings.toLowerAscii(name)
     // QVM output is data only. Never let a module replace game archives,
     // executables, or the QVMs that will be loaded during the next launch.
     if writePath=="" or not (strings.endsWith(lower,".log") or strings.endsWith(lower,".txt") or strings.endsWith(lower,".cfg") or strings.endsWith(lower,".game")) then return common.OpenResult(0,-1) end if
-    created=void
-    if mode==1 then created=try(fs.writeAllBytes(writePath,data))
-    else created=try(fs.appendAllBytes(writePath,data)) end if
-    if created is error or not created then return common.OpenResult(0,-1) end if
+    store=userFiles.create(void,root);rootBytes=bytes(root);nameBytes=bytes(name)
+    previousSize=userFiles.sizeNative(nativeBytesPtr(rootBytes),len(rootBytes),nativeBytesPtr(nameBytes),len(nameBytes))
+    if previousSize==-1 or not userFiles.preflightWrite(store,name) then return common.OpenResult(0,-1) end if
+    if len(context.files)>1 then
+      for index=1 to len(context.files)-1
+        active=context.files[index]
+        if active!=void and active.writePath!="" and active.root==root then
+          if userFiles.samePath(store,active.name,name)!=0 then return common.OpenResult(0,-1) end if
+        end if
+      end for
+    end if
+    directSync=mode==3 and strings.endsWith(lower,".log")
+    if mode==1 then dirty=true
+    else
+      if directSync then
+        // The game log is append-only. A synchronous writer must not recopy
+        // its entire history for every line; zero bytes still create a log.
+        if not userFiles.appendSync(root,name,bytes(0,0)) then return common.OpenResult(0,-1) end if
+        if previousSize==-2 then previousSize=0 end if
+      else
+        old=try(userFiles.readUser(store,name));if old is error then return common.OpenResult(0,-1) end if
+        if typeof(old)=="void" then dirty=true else data=old end if
+      end if
+    end if
   end if
   handle=1
   while handle<len(context.files) and context.files[handle]!=void and context.files[handle].offset>=0 handle=handle+1 end while
@@ -764,7 +797,11 @@ function openFile(context,name,mode)
     expanded=array(capacity,void);if len(context.files)>0 then copyArray(expanded,0,context.files,0,len(context.files)) end if;context.files=expanded
   end if
   if handle>=context.nextFile then context.nextFile=handle+1 end if
-  context.files[handle]=FileCursor(data,0,writePath);return common.OpenResult(handle,len(data))
+  size=len(data);if directSync then size=previousSize end if
+  position=0;if mode==2 or mode==3 then position=size end if
+  context.files[handle]=FileCursor(data,position,size,writePath,root,name,mode,dirty,false)
+  length=len(data);if mode!=0 then length=0 end if
+  return common.OpenResult(handle,length)
 end function
 /// Read file in engine.local_qvm_match; the normal completion returns `result`.
 /// @param context Record exposing `files`.
@@ -772,23 +809,59 @@ end function
 /// @param count Count used in `(count < 0)` and `(count > available)`.
 function readFile(context,handle,count)
   if handle<=0 or handle>=len(context.files) or context.files[handle]==void or context.files[handle].offset<0 or count<0 then return bytes(0,0) end if
-  cursor=context.files[handle];available=len(cursor.data)-cursor.offset;if available<=0 then return bytes(0,0) end if;if count>available then count=available end if
+  cursor=context.files[handle];if cursor.writePath!="" then return bytes(0,0) end if
+  available=cursor.size-cursor.offset;if available<=0 then return bytes(0,0) end if;if count>available then count=available end if
   result=slice(cursor.data,cursor.offset,count);cursor.offset=cursor.offset+count;return result
 end function
-/// Write file in engine.local_qvm_match; the normal completion returns `len(data)`.
+/// Stage a bounded VM file write; failed writes prevent publishing a partial
+/// replacement when the handle is closed.
 /// @param context Record exposing `files`.
 /// @param handle Zero-based index into `context.files`.
 /// @param data Data used in `len(data)` and `fs.appendAllBytes(path, data)`.
 function writeFile(context,handle,data)
   if handle<=0 or handle>=len(context.files) or context.files[handle]==void then return 0 end if
-  path=context.files[handle].writePath;if path=="" then return 0 end if
-  written=try(fs.appendAllBytes(path,data));if written is error or not written then return 0 end if
+  cursor=context.files[handle]
+  if cursor.writePath=="" or cursor.failed or len(data)==0 then return 0 end if
+  if cursor.mode==3 and strings.endsWith(strings.toLowerAscii(cursor.name),".log") then
+    if cursor.size>MAX_QVM_WRITE_BYTES or len(data)>MAX_QVM_WRITE_BYTES-cursor.size or not userFiles.appendSync(cursor.root,cursor.name,data) then cursor.failed=true;return 0 end if
+    cursor.size=cursor.size+len(data);cursor.offset=cursor.size;return len(data)
+  end if
+  position=cursor.offset;if cursor.mode==2 or cursor.mode==3 then position=cursor.size end if
+  if position<0 or position>MAX_QVM_WRITE_BYTES or len(data)>MAX_QVM_WRITE_BYTES-position then cursor.failed=true;return 0 end if
+  finish=position+len(data)
+  if finish>len(cursor.data) then
+    capacity=len(cursor.data);if capacity<4096 then capacity=4096 end if
+    while capacity<finish capacity=capacity*2 end while
+    if capacity>MAX_QVM_WRITE_BYTES then capacity=MAX_QVM_WRITE_BYTES end if
+    grown=bytes(capacity,0)
+    if cursor.size>0 then copyBytes(grown,0,cursor.data,0,cursor.size) end if
+    cursor.data=grown
+  end if
+  copyBytes(cursor.data,position,data,0,len(data))
+  cursor.offset=finish;if finish>cursor.size then cursor.size=finish end if;cursor.dirty=true
+  // The VM syscall ignores partial-write results. Never publish this staged
+  // append later if an immediate sync failed after changing the buffer.
+  if cursor.mode==3 and not flushFile(context,cursor) then cursor.failed=true;return 0 end if
   return len(data)
 end function
-/// Close file in engine.local_qvm_match.
+/// Publish a complete QVM write through the native validated atomic writer.
+function flushFile(context,cursor)
+  if not cursor.dirty then return true end if
+  store=userFiles.create(void,cursor.root)
+  if not userFiles.atomicWrite(store,cursor.name,slice(cursor.data,0,cursor.size)) then return false end if
+  cursor.dirty=false;return true
+end function
+/// Close file in engine.local_qvm_match, preserving the previous file after an incomplete write.
 /// @param context Record exposing `files`.
 /// @param handle Handle used in `(handle > 0)` and `(handle < len(context.files))`.
-function closeFile(context,handle) if handle>0 and handle<len(context.files) then context.files[handle]=void end if;return void end function
+function closeFile(context,handle)
+  if handle<=0 or handle>=len(context.files) or context.files[handle]==void then return void end if
+  cursor=context.files[handle]
+  if cursor.writePath!="" then
+    if cursor.failed or not flushFile(context,cursor) then emitPrint(context,"WARNING: Cannot save user file: "+cursor.name+"\n") end if
+  end if
+  context.files[handle]=void;return void
+end function
 /// Compute pc load in engine.local_qvm_match; the normal completion returns `data`.
 /// @param context Record exposing `archive`.
 /// @param name Name passed as `name` to `mq3.format.pk3.read`.
@@ -1446,7 +1519,7 @@ end function
 /// @param context Record exposing `aasRouter`.
 /// @param model Model used in `(reach.faceNum == model)` and `((reach.faceNum & 65535) == model)`.
 function moveModelReachability(context,model)
-  if context.aasRouter==void then return 0 end if
+  if context.aasRouter==void or len(context.aasRouter.reaches)<=1 then return 0 end if
   for reachNum=1 to len(context.aasRouter.reaches)-1
     reach=context.aasRouter.reaches[reachNum];kind=reach.travelType&aasRouting.TRAVELTYPE_MASK
     if kind==aasRouting.TRAVEL_ELEVATOR and reach.faceNum==model then return reachNum end if
@@ -1751,9 +1824,9 @@ end function
 function applySavedClientState(context,settings)
   if settings==void then return void end if
   count=len(settings.bindings);if count>cgameKeys.MAX_KEYS then count=cgameKeys.MAX_KEYS end if
-  for key=0 to count-1 context.cgameKeys.bindings[key]=settings.bindings[key] end for
+  if count>0 then for key=0 to count-1 context.cgameKeys.bindings[key]=settings.bindings[key] end for end if
   count=len(settings.userinfos);if count>MAX_CLIENTS then count=MAX_CLIENTS end if
-  for client=0 to count-1 context.userinfos[client]=settings.userinfos[client] end for
+  if count>0 then for client=0 to count-1 context.userinfos[client]=settings.userinfos[client] end for end if
   // Start Server emits addbot after map in the old command buffer. The menu
   // shell is discarded at that boundary, so replay only these bot commands.
   for each text in settings.pendingBotCommands commands.addText(context.commandState,text+"\n") end for
@@ -1775,14 +1848,20 @@ end function
 function qagameRealTime(context)
   return cgameMisc.sampleRealTime()
 end function
-/// Return `mq3.qcommon.memory_file_seek.seek(context.files, handle, offset, origin)` from `engine.local_qvm_match.qagameSeek`.
-/// @param context Record exposing `files`.
-/// @param handle Handle passed as `handle` to `mq3.qcommon.memory_file_seek.seek`.
-/// @param offset Offset passed as `offset` to `mq3.qcommon.memory_file_seek.seek`.
-/// @param origin Origin passed as `origin` to `mq3.qcommon.memory_file_seek.seek`.
-function qagameSeek(context,handle,offset,origin) return memoryFileSeek.seek(context.files,handle,offset,origin) end function
+/// Seek a QVM file using its logical length, not spare write-buffer capacity.
+/// Origins are current (0), end (1), and start (2), as in FS_Seek.
+function qagameSeek(context,handle,offset,origin)
+  if context.files==void or handle<=0 or handle>=len(context.files) then return -1 end if
+  cursor=context.files[handle];if cursor==void or cursor.data==void or cursor.offset<0 then return -1 end if
+  base=cursor.offset
+  if origin==1 then base=cursor.size
+  else if origin==2 then base=0
+  else if origin!=0 then return error(7474,"invalid FS_Seek origin") end if
+  position=base+offset;if position<0 then return -1 end if
+  cursor.offset=position;return 0
+end function
 
-/// Compute boot configured named mode settings in engine.local_qvm_match; the normal completion returns `boot`.
+/// Build a QVM match with the writable root installed before GAME_INIT.
 /// @param archive Initial `archive` field stored in the returned or constructed `mq3.engine.local_qvm_match.Context` record.
 /// @param map Record exposing `data`, `offsets`, `lengths`.
 /// @param now Server time passed as `serverTime` to `mq3.vm.syscall_qagame_world.userCommand`.
@@ -1791,7 +1870,8 @@ function qagameSeek(context,handle,offset,origin) return memoryFileSeek.seek(con
 /// @param mapName Value passed as `value` to `mq3.qcommon.cvar.set2`.
 /// @param startGame Start game used in `(startGame and (map == void))` and `(((archive == void) or (now < 0)) or (startGame and (map == void)))`.
 /// @param settings Settings passed as `settings` to `mq3.engine.local_qvm_match.applySavedCvars`.
-function bootConfiguredNamedModeSettings(archive,map,now,qvmRoot,botsEnabled,mapName,startGame,settings)
+/// @param dataRoot Writable user-data root; empty for isolated legacy probes.
+function bootConfiguredNamedModeSettingsRoot(archive,map,now,qvmRoot,botsEnabled,mapName,startGame,settings,dataRoot)
   if archive==void or now<0 or (startGame and map==void) then return fail("archive, game map and non-negative time are required") end if
   entityBytes=bytes(0,0);if map!=void then entityBytes=slice(map.data,map.offsets[0],map.lengths[0]) end if
   serverLifecycle=serverInit.runtime();serverInit.SV_Init(serverLifecycle,void);registry=serverLifecycle.registry;seedCvars(registry);cvar.set2(registry,"sv_hostname","MiniQuake3",true);restored=applySavedCvars(registry,settings);if restored is error then return restored end if;cvar.set2(registry,"mapname",mapName,true)
@@ -1807,7 +1887,7 @@ function bootConfiguredNamedModeSettings(archive,map,now,qvmRoot,botsEnabled,map
   uiClient=uiHost.createClientState(uiHost.CA_DISCONNECTED,0,-1,"localhost","","");if uiClient is error then return uiClient end if
   nativeServerCmds=nativeCgameServercmds.create();nativeServerCmds.configstrings=configstrings
   nativeMain=nativeCgameMain.create();nativeMain.configstrings=configstrings
-  context=Context(archive,parser.create(entityBytes),registry,commandState,configstrings,array(MAX_CLIENTS,"\\name\\Sarge\\rate\\25000"),array(MAX_CLIENTS,initialCommand),[void],1,[],[],[],0,0,0,0,0,now,0,array(1024,false),[],[],[],markFragments.geometryCache(),[],void,0,void,scene,renderQueue.createFast(void,void,256),qvmRoot,collisionWorld,spatialScene,void,0,matchCommandRing.create(),0,0,grid,0,0,[],map,fontAbi.create(archive),void,cinematics.create(archive),array(100,0),botlibRuntime.create(),void,void,void,"",botBspEntities,shaderRemap.create(),array(MAX_CLIENTS,0),0,0,void,0,aasEntities.create(1024),void,aiResourcePools.create(),void,void,void,void,void,void,cgameMisc.createEntityTokens(entityBytes),void,void,void,void,void,void,void,void,void,void,uiLan.create(),cgameKeys.create(),uiLanCache.diskServices(""),cgameUsercmd.create(),void,void,void,cgameServerCommands,uiClient,nativeCgameCommands.create(),void,nativeCgameSnapshot.create(1024),nativeCgamePlayerstate.create(),nativeCgameEvent.create(1024),nativeCgameEnts.create(1024),nativeCgameLocalents.initLocalEntities(void,true),nativeCgameEffects.create(),nativeCgameWeapons.create(),nativeCgameView.create(),nativeCgameDrawtools.create(),nativeCgameDraw.state(),nativeCgameParticles.create(nativeCgameParticles.MAX_PARTICLES,true),nativeServerCmds,nativeMain,nativeCgameMarks.create(nativeCgameMarks.MAX_MARK_POLYS,true),nativeCgamePlayers.create(),void,cgameCollisionCache.create(),void,void,lists.List.withCapacity(8),bytes(cgameSyscall.SNAPSHOT_SIZE,0),void)
+  context=Context(archive,parser.create(entityBytes),registry,commandState,configstrings,array(MAX_CLIENTS,"\\name\\Sarge\\rate\\25000"),array(MAX_CLIENTS,initialCommand),[void],1,[],[],[],0,0,0,0,0,now,0,array(1024,false),[],[],[],markFragments.geometryCache(),[],void,0,void,scene,renderQueue.createFast(void,void,256),qvmRoot,collisionWorld,spatialScene,void,0,matchCommandRing.create(),0,0,grid,0,0,[],map,fontAbi.create(archive),void,cinematics.create(archive),array(100,0),botlibRuntime.create(),void,void,void,"",botBspEntities,shaderRemap.create(),array(MAX_CLIENTS,0),0,0,void,0,aasEntities.create(1024),void,aiResourcePools.create(),void,void,void,void,void,void,cgameMisc.createEntityTokens(entityBytes),void,void,void,void,void,void,void,void,void,void,uiLan.create(),cgameKeys.create(),uiLanCache.diskServices(dataRoot),cgameUsercmd.create(),void,void,void,cgameServerCommands,uiClient,nativeCgameCommands.create(),void,nativeCgameSnapshot.create(1024),nativeCgamePlayerstate.create(),nativeCgameEvent.create(1024),nativeCgameEnts.create(1024),nativeCgameLocalents.initLocalEntities(void,true),nativeCgameEffects.create(),nativeCgameWeapons.create(),nativeCgameView.create(),nativeCgameDrawtools.create(),nativeCgameDraw.state(),nativeCgameParticles.create(nativeCgameParticles.MAX_PARTICLES,true),nativeServerCmds,nativeMain,nativeCgameMarks.create(nativeCgameMarks.MAX_MARK_POLYS,true),nativeCgamePlayers.create(),void,cgameCollisionCache.create(),void,void,lists.List.withCapacity(8),bytes(cgameSyscall.SNAPSHOT_SIZE,0),void)
   commands.initCommands(context.commandState);installed=cvarCommands.install(registry,context.commandState);if installed is error then return installed end if
   bindingState=bindingConfig.create(context.cgameKeys);bindingState.printFn=emitPrint;bindingState.printContext=context
   installed=bindingConfig.install(bindingState,context.commandState);if installed is error then return installed end if
@@ -1892,6 +1972,10 @@ function bootConfiguredNamedModeSettings(archive,map,now,qvmRoot,botsEnabled,map
   context.commandState.context=boot;context.commandState.serverRunning=true;context.commandState.serverGameCommandFn=serverGameCommand
   return boot
 end function
+/// Preserve the existing isolated boot API, which has no writable user root.
+function bootConfiguredNamedModeSettings(archive,map,now,qvmRoot,botsEnabled,mapName,startGame,settings)
+  return bootConfiguredNamedModeSettingsRoot(archive,map,now,qvmRoot,botsEnabled,mapName,startGame,settings,"")
+end function
 /// Return `mq3.engine.local_qvm_match.bootConfiguredNamedModeSettings(archive, map, now, qvmRoot, botsEnabled, mapName, startGame, void)` from `engine.local_qvm_match.bootConfiguredNamedMode`.
 /// @param archive Archive passed as `archive` to `mq3.engine.local_qvm_match.bootConfiguredNamedModeSettings`.
 /// @param map Map passed as `map` to `mq3.engine.local_qvm_match.bootConfiguredNamedModeSettings`.
@@ -1931,6 +2015,11 @@ function bootWithQvms(archive,map,now,qvmRoot) return bootConfigured(archive,map
 /// @param qvmRoot Qvm root passed as `qvmRoot` to `mq3.engine.local_qvm_match.bootConfiguredNamedModeSettings`.
 /// @param settings Settings passed as `settings` to `mq3.engine.local_qvm_match.bootConfiguredNamedModeSettings`.
 function bootWithQvmsSettingsNamed(archive,map,mapName,now,qvmRoot,settings) return bootConfiguredNamedModeSettings(archive,map,now,qvmRoot,false,mapName,true,settings) end function
+/// Start a local match with its user-data root active during GAME_INIT, before
+/// the game VM opens its log and other writable files.
+function bootWithQvmsSettingsNamedRoot(archive,map,mapName,now,qvmRoot,settings,dataRoot)
+  return bootConfiguredNamedModeSettingsRoot(archive,map,now,qvmRoot,false,mapName,true,settings,dataRoot)
+end function
 /// Return `mq3.engine.local_qvm_match.bootWithQvmsSettingsNamed(archive, map, "q3dm1", now, qvmRoot, settings)` from `engine.local_qvm_match.bootWithQvmsSettings`.
 /// @param archive Archive passed as `archive` to `mq3.engine.local_qvm_match.bootWithQvmsSettingsNamed`.
 /// @param map Map passed as `map` to `mq3.engine.local_qvm_match.bootWithQvmsSettingsNamed`.
@@ -3022,7 +3111,7 @@ function extendedCgame(context,vm,base,op)
   if op==86 then return cgameMisc.entityToken(vm,common.argument(vm,base,1),common.argument(vm,base,2),context.rendererEntityTokens) end if
   if op==87 then return addCgamePolys(context,vm,base,true) end if
   if op==88 then if rendererPvs.inPVS(context.collisionWorld,cgameVector(vm,base,1,"PVS point 1"),cgameVector(vm,base,2,"PVS point 2")) then return 1 end if;return 0 end if
-  if op==89 then return memoryFileSeek.seek(context.files,common.argument(vm,base,1),common.argument(vm,base,2),common.argument(vm,base,3)) end if
+  if op==89 then return qagameSeek(context,common.argument(vm,base,1),common.argument(vm,base,2),common.argument(vm,base,3)) end if
   if op>=18 and op<=35 or op>=41 and op<=48 or op>=59 and op<=71 or op>=73 and op<=89 then return 0 end if
   return error(7643,"local QVM match: unsupported retail cgame trap "+str(op))
 end function

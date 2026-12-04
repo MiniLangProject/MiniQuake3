@@ -88,12 +88,16 @@ struct Session
   videoWidth
   /// When constructing this record, `create` supplies `720` for this member.
   videoHeight
+  /// True while the live window is a successful fallback from requested fullscreen.
+  videoFallback
+  /// Last successfully applied GL mode, retained for recovery after a failed restart.
+  videoMode
 end struct
 
 /// Creates a `mq3.client.desktop_session.Session` record. Assigns `dataRoot` from `dataRoot`.
 /// @param dataRoot Value used to initialize `Session.dataRoot`.
 function create(dataRoot)
-  return Session(dataRoot,"","",false,void,void,0,void,false,false,[],"","","","","","",1280,720)
+  return Session(dataRoot,"","",false,void,void,0,void,false,false,[],"","","","","","",1280,720,false,void)
 end function
 
 /// Adapts `mq3.client.key_bindings_config.bindingText` to desktop session `bindingText`, returning its result for `host.bindingState`.
@@ -333,13 +337,15 @@ end function
 /// The shared asset table lets the normal audio catalog resolve newly requested WAV files.
 function playCommand(commandState,session)
   context=commandState.context.context
-  for index=1 to commands.argc(commandState)-1
-    name=commands.argv(commandState,index)
-    if name!="" then
-      handle=match.uiRegisterSound(context,name,false)
-      match.uiLocalSound(context,handle,6)
-    end if
-  end for
+  if commands.argc(commandState)>1 then
+    for index=1 to commands.argc(commandState)-1
+      name=commands.argv(commandState,index)
+      if name!="" then
+        handle=match.uiRegisterSound(context,name,false)
+        match.uiLocalSound(context,handle,6)
+      end if
+    end for
+  end if
   return true
 end function
 

@@ -241,7 +241,7 @@ function vertexLightPrimaryIndex(material)
   if material==void or len(material.stages)==0 or not materialUsesBspLightmap(material) or material.polygonOffset or len(material.deforms)>0 then return -1 end if
   first=material.stages[0]
   if not first.bspLightmap and not dynamicMaterialStage(material,first) and len(first.slots)>0 then return 0 end if
-  if first.bspLightmap then
+  if first.bspLightmap and len(material.stages)>1 then
     for index=1 to len(material.stages)-1
       stage=material.stages[index]
       if not stage.bspLightmap and stage.blend==materials.BLEND_FILTER and stage.alphaTest==materials.ALPHA_TEST_NONE and len(stage.slots)==1 and len(stage.uvMods)==0 and not stage.clampTexture and stage.tcGen=="texture" and (stage.rgbGen=="identity" or stage.rgbGen=="identitylighting") and stage.alphaGen=="identity" then return index end if

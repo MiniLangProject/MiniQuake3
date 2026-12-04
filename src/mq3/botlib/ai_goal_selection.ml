@@ -292,13 +292,13 @@ function itemGoalInVisButNotVisible(runtime,viewer,eye,viewAngles,goal)
   if sight.fraction>=1.0 then if goal.entityNum<=0 then return false end if;info=entityInfo(runtime,goal.entityNum);if info!=void and info.ltime<goalSelectNumeric.fsub(currentTime(runtime),0.5) then return true end if end if
   return false
 end function
-/// Find the next permitted item matching a pickup name and copy it into the caller's goal record; return -1 when absent.
+/// Find the next permitted item matching a pickup name and copy it into the caller's goal record; return -1 when absent or the level-item list is empty.
 /// @param runtime AI goal selection runtime; accesses `levelItems`.
 /// @param index Index of the entry to access.
 /// @param name Name used to identify the requested entry.
 /// @param goal Bot navigation goal; accesses `areaNum`, `origin`, `entityNum`, `mins` and `maxs` and related fields. May update `goal.areaNum`, `goal.origin` and `goal.entityNum` and additional fields in place.
 function getLevelItemGoal(runtime,index,name,goal)
-  config=itemConfig(runtime);if config==void or config is error or goal==void then return -1 end if;start=0
+  config=itemConfig(runtime);if config==void or config is error or goal==void or len(runtime.levelItems.levelItems)==0 then return -1 end if;start=0
   if index>=0 then found=false;for position=0 to len(runtime.levelItems.levelItems)-1 if runtime.levelItems.levelItems[position].number==index then start=position+1;found=true;break end if end for;if not found then return -1 end if end if
   if start>=len(runtime.levelItems.levelItems) then return -1 end if
   for position=start to len(runtime.levelItems.levelItems)-1 item=runtime.levelItems.levelItems[position];if not permitted(runtime,item) then continue end if;info=config[item.itemInfo]
@@ -307,6 +307,7 @@ function getLevelItemGoal(runtime,index,name,goal)
 end function
 
 /// Combine compatible fuzzy separator trees while preserving the released child-parent and weight-bound behavior.
+/// Three empty but compatible weight configurations require no mutation.
 /// @param runtime AI goal selection runtime; accesses `goals`.
 /// @param first Array or byte sequence accessed at `index`.
 /// @param second Array or byte sequence accessed at `index`.
@@ -334,6 +335,7 @@ function interbreedGoalFuzzyLogic(runtime,parent1,parent2,child)
   if runtime==void then return 0 end if;one=goalResources.goalState(runtime.goals.pools,parent1);two=goalResources.goalState(runtime.goals.pools,parent2);offspring=goalResources.goalState(runtime.goals.pools,child)
   if one==void or two==void or offspring==void or one.itemWeightConfig==void or two.itemWeightConfig==void or offspring.itemWeightConfig==void then return 0 end if
   a=one.itemWeightConfig;b=two.itemWeightConfig;c=offspring.itemWeightConfig;if len(a.weights)!=len(b.weights) or len(a.weights)!=len(c.weights) then goalRuntime.emitPrint(runtime.goals,goalRuntime.PRT_ERROR,"cannot interbreed weight configs, unequal numweights\n");return 0 end if
+  if len(a.weights)==0 then return 0 end if
   for index=0 to len(a.weights)-1 if not interbreedSeparators(runtime,a.weights[index].separators,b.weights[index].separators,c.weights[index].separators) then return 0 end if end for;return 0
 end function
 

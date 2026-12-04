@@ -191,13 +191,15 @@ end function
 /// @param value ASCII code for 0..9, A..F, or a..f; the lexer validates the character before calling.
 function digitValue(value) if value>=48 and value<=57 then return value-48 else if value>=65 and value<=70 then return value-55 else return value-87 end if end function
 /// Compute integer value in vm.pc_parser; the normal completion returns `value`.
+/// An empty digit span returns zero without entering a descending range.
 /// @param text Text used in `bytes(text)`.
 /// @param base Base used in `(value * base)` and `((value * base) + digitValue(data[index]))`.
 /// @param start Start operand used by `integerValue`; its reads are shown in the implementation.
 function integerValue(text,base,start)
-  data=bytes(text);value=0;for index=start to len(data)-1 value=value*base+digitValue(data[index]) end for;return value
+  data=bytes(text);value=0;if start<0 or start>=len(data) then return value end if;for index=start to len(data)-1 value=value*base+digitValue(data[index]) end for;return value
 end function
 /// Read number in vm.pc_parser; the normal completion returns `Token(TT_NUMBER, subtype, intValue, floatValue, text, started, leadingSpace)`.
+/// A hexadecimal prefix without a following digit is a controlled lexer error.
 ///
 /// Direct state writes: `source.offset`.
 /// @param source Record exposing `line`, `offset`, `data`. Updated in place: `offset`.
@@ -207,6 +209,7 @@ function readNumber(source,leadingSpace)
   if at(source,begin)==48 and (at(source,begin+1)==120 or at(source,begin+1)==88) then
     source.offset=source.offset+2;base=16;subtype=TT_HEX
     while isDigit(at(source,source.offset)) or at(source,source.offset)>=65 and at(source,source.offset)<=70 or at(source,source.offset)>=97 and at(source,source.offset)<=102 source.offset=source.offset+1 end while
+    if source.offset==begin+2 then return fail("hexadecimal literal requires a digit") end if
   else
     if at(source,begin)==48 then base=8 end if
     while isDigit(at(source,source.offset)) or at(source,source.offset)==46 if at(source,source.offset)==46 then dot=true end if;if at(source,source.offset)==56 or at(source,source.offset)==57 then base=10 end if;source.offset=source.offset+1 end while

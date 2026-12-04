@@ -41,12 +41,12 @@ def main() -> int:
     parser=argparse.ArgumentParser();parser.add_argument('--pak',type=Path);args=parser.parse_args()
     out=ROOT/'build/reference/aas';out.mkdir(parents=True,exist_ok=True)
     v4=out/'synthetic-v4.aas';v5=out/'synthetic-v5.aas';v4.write_bytes(fixture(4));v5.write_bytes(fixture(5))
-    subprocess.run([sys.executable,ROOT/'scripts/build.py','--source','tests/aas_format_contracts.ml','--output','aas_format_contracts.exe'],cwd=ROOT,check=True)
+    subprocess.run([sys.executable,ROOT/'scripts/build_release.py','--source','tests/aas_format_contracts.ml','--output','aas_format_contracts.exe'],cwd=ROOT,check=True)
     value=run([ROOT/'build/aas_format_contracts.exe',v4,v5],ROOT/'build').strip()
-    if value!='PASS: 28 AAS format contracts': raise RuntimeError(value)
+    if value!='PASS: 29 AAS format contracts': raise RuntimeError(value)
     print(value)
     if args.pak:
-        subprocess.run([sys.executable,ROOT/'scripts/build.py','--source','tests/aas_retail_probe.ml','--output','aas_retail_probe.exe'],cwd=ROOT,check=True)
+        subprocess.run([sys.executable,ROOT/'scripts/build_release.py','--source','tests/aas_retail_probe.ml','--output','aas_retail_probe.exe'],cwd=ROOT,check=True)
         retail=run([ROOT/'build/aas_retail_probe.exe',args.pak],ROOT/'build').strip()
         expected='PASS: retail AAS files=30 v4=4 v5=26 areas=96758 reachabilities=125731 nodes=336570 clusters=177 checksumXor=-952155974'
         if retail!=expected: raise RuntimeError(retail)

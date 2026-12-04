@@ -92,7 +92,7 @@ function i32(map,offset) value=n.readI32(map.data,offset);if value is error then
 function parse(map)
   if not validMap(map) then return fail("invalid BSP") end if
   result=[]
-  for faceIndex=0 to map.counts[13]-1
+  if map.counts[13]>0 then for faceIndex=0 to map.counts[13]-1
     offset=map.offsets[13]+faceIndex*FACE_STRIDE
     if offset<0 or offset+FACE_STRIDE>len(map.data) then return fail("face outside BSP") end if
     kind=i32(map,offset+8);if kind is error then return kind end if
@@ -105,13 +105,13 @@ function parse(map)
       normal=[f32(map,offset+84),f32(map,offset+88),f32(map,offset+92)]
       result=result+[Flare(faceIndex,textureIndex,fogIndex+1,origin,color,normal)]
     end if
-  end for
+  end for end if
   return result
 end function
 
 /// Returns `result` from `mq3.renderer.playable_flares.makeStates`.
-/// @param count Input used by `for index=0 to count-1 result=result+[State(false,0,0.0)]`.
-function makeStates(count) result=[];for index=0 to count-1 result=result+[State(false,0,0.0)] end for;return result end function
+/// @param count Number of static flares; zero produces no states.
+function makeStates(count) result=[];if count>0 then for index=0 to count-1 result=result+[State(false,0,0.0)] end for end if;return result end function
 /// Updates `catalog.states` in `mq3.renderer.playable_flares.ensureView`; returns `catalog.states[viewIndex]`.
 /// @param catalog Mutable record or buffer; this call updates `catalog.states`.
 /// @param viewIndex Input tested by `viewIndex<0 or viewIndex>=MAX_VIEW_STATES`.
@@ -194,7 +194,7 @@ function colorByte(value) if value<0.0 then return 0 end if;if value>255.0 then 
 /// @param fogCatalog Record providing `fogCatalog.fogs`.
 /// @param origin Three-component vector read at indices 0, 1, and 2.
 function fogIndexAt(fogCatalog,origin)
-  if fogCatalog==void or origin==void or len(origin)!=3 then return 0 end if
+  if fogCatalog==void or origin==void or len(origin)!=3 or len(fogCatalog.fogs)<=1 then return 0 end if
   for fogIndex=1 to len(fogCatalog.fogs)-1
     fog=fogCatalog.fogs[fogIndex]
     if fog!=void and origin[0]>=fog.bounds[0][0] and origin[0]<=fog.bounds[1][0] and origin[1]>=fog.bounds[0][1] and origin[1]<=fog.bounds[1][1] and origin[2]>=fog.bounds[0][2] and origin[2]<=fog.bounds[1][2] then return fogIndex end if
@@ -218,7 +218,7 @@ end function
 /// @param submittedCount Input used by `for index=submittedCount to len(states)-1 states[index].visible=false`.
 /// @param nowMilliseconds Input used by `states[index].fadeTime=nowMilliseconds-2000`.
 function retireDynamicStates(states,submittedCount,nowMilliseconds)
-  for index=submittedCount to len(states)-1 states[index].visible=false;states[index].fadeTime=nowMilliseconds-2000;states[index].drawIntensity=0.0 end for;return states
+  if submittedCount<len(states) then for index=submittedCount to len(states)-1 states[index].visible=false;states[index].fadeTime=nowMilliseconds-2000;states[index].drawIntensity=0.0 end for end if;return states
 end function
 
 // RB_RenderFlare begins flareShader with the retained fog number. Its additive
@@ -278,16 +278,16 @@ function drawViewport(catalog,fogCatalog,lights,projection,area,nowMilliseconds,
   drawn=0
   stateValue=multitexture.setState(multitexture.BLEND_ADD,false,false);if stateValue is error then return stateValue end if
   stateValue=multitexture.setTextureClamp(true);if stateValue is error then return stateValue end if
-  for index=0 to len(catalog.flares)-1
+  if len(catalog.flares)>0 then for index=0 to len(catalog.flares)-1
     added=drawOne(catalog,fogCatalog,catalog.flares[index],states[index],projection,area,nowMilliseconds,true);if added is error then return added end if;drawn=drawn+added
-  end for
+  end for end if
   // RB_AddDlightFlares passes a null normal, so dynamic-light color does not
   // receive BSP-surface facing attenuation.  It otherwise shares depth,
   // fade, size, flareShader and fog behavior with retained BSP flares.
-  for index=0 to dynamicCount-1
+  if dynamicCount>0 then for index=0 to dynamicCount-1
     light=lights[index];flare=Flare(-1,-1,fogIndexAt(fogCatalog,light.origin),light.origin,light.color,void)
     added=drawOne(catalog,fogCatalog,flare,dynamicStates[index],projection,area,nowMilliseconds,false);if added is error then return added end if;drawn=drawn+added
-  end for
+  end for end if
   retireDynamicStates(dynamicStates,dynamicCount,nowMilliseconds)
   multitexture.setTextureClamp(false);multitexture.setState(multitexture.BLEND_OPAQUE,false,true);return drawn
 end function

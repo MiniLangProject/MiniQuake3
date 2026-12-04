@@ -26,14 +26,14 @@ def fixture() -> bytes:
     return bytes(header)+b''.join(lumps)
 
 def build(source:str,output:str)->Path:
-    subprocess.run([sys.executable,ROOT/'scripts/build.py','--source',source,'--output',output],cwd=ROOT,check=True)
+    subprocess.run([sys.executable,ROOT/'scripts/build_release.py','--source',source,'--output',output],cwd=ROOT,check=True)
     return ROOT/'build'/output
 
 def main()->int:
     parser=argparse.ArgumentParser();parser.add_argument('--pak',type=Path);args=parser.parse_args()
     generated=ROOT/'build/reference/aas/routing.aas';generated.parent.mkdir(parents=True,exist_ok=True);generated.write_bytes(fixture())
     value=run([build('tests/aas_routing_contracts.ml','aas_routing_contracts.exe'),generated],ROOT/'build').strip()
-    if value!='PASS: 13 AAS weighted routing contracts':raise RuntimeError(value)
+    if value!='PASS: 14 AAS weighted routing contracts':raise RuntimeError(value)
     print(value)
     if args.pak:
         value=run([build('tests/aas_routing_retail_probe.ml','aas_routing_retail_probe.exe'),args.pak],ROOT/'build').strip()

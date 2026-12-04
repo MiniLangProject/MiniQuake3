@@ -47,6 +47,13 @@ extern function defaultRootNative(output as bytes,capacity as i32) from "miniqua
 /// @param capacity Resolved-path buffer capacity in bytes.
 /// @returns The encoded resolved-path byte length, or a negative value for an invalid/inaccessible path or insufficient output.
 extern function resolveNative(root as ptr,rootLength as i32,name as ptr,nameLength as i32,output as bytes,capacity as i32) from "miniquake3_userfiles.dll" symbol "mq3_user_resolve" returns i32
+/// Check a writable qpath without changing its target; create validated parent
+/// directories and verify that a temporary sibling can be created/deleted.
+/// Existing read-only or delete-locked targets are rejected.
+extern function preflightWriteNative(root as ptr,rootLength as i32,name as ptr,nameLength as i32) from "miniquake3_userfiles.dll" symbol "mq3_user_preflight_write" returns i32
+/// Append and flush only the supplied bytes. Used for synchronous VM log
+/// writes; config and score files continue to use atomic replacement.
+extern function appendSyncNative(root as ptr,rootLength as i32,name as ptr,nameLength as i32,data as ptr,length as i32) from "miniquake3_userfiles.dll" symbol "mq3_user_append_sync" returns i32
 /// Atomically replace a validated user file through a temporary file in the same directory.
 /// @param root UTF-8 writable root-directory bytes.
 /// @param rootLength Root byte length.
@@ -79,6 +86,21 @@ extern function samePathNative(root as ptr,rootLength as i32,first as ptr,firstL
 function samePath(store,first,second)
   root=bytes(store.root);a=bytes(first);b=bytes(second)
   return samePathNative(nativeBytesPtr(root),len(root),nativeBytesPtr(a),len(a),nativeBytesPtr(b),len(b))
+end function
+/// Return true when a later atomic replacement has a writable destination.
+/// The existing file is never truncated by this check.
+function preflightWrite(store,name)
+  if store==void or store.root=="" then return false end if
+  root=bytes(store.root);path=bytes(name)
+  return preflightWriteNative(nativeBytesPtr(root),len(root),nativeBytesPtr(path),len(path))!=0
+end function
+/// Return true only after a bounded append has been flushed by the native host.
+/// Accept the root directly to avoid constructing a temporary 64-handle Store
+/// for each logged line.
+function appendSync(root,name,data)
+  if root=="" or len(data)>MAX_BYTES then return false end if
+  rootBytes=bytes(root);path=bytes(name)
+  return appendSyncNative(nativeBytesPtr(rootBytes),len(rootBytes),nativeBytesPtr(path),len(path),nativeBytesPtr(data),len(data))!=0
 end function
 /// Compute default root in engine.user_files; the normal completion returns `decode(slice(output, 0, count))`.
 ///

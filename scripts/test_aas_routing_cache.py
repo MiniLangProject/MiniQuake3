@@ -24,13 +24,13 @@ def portal_chain_fixture():
     lumps=[b'',b'',b'',b'',b'',b'',b'',areas,settings,reaches,b'',portals,portalindex,clusters];header=bytearray(124);struct.pack_into('<III',header,0,0x53414145,4,0);offset=124
     for i,blob in enumerate(lumps):assert len(blob)%STRIDES[i]==0;struct.pack_into('<II',header,12+i*8,offset,len(blob));offset+=len(blob)
     return bytes(header)+b''.join(lumps)
-def build(source,output):subprocess.run([sys.executable,ROOT/'scripts/build.py','--source',source,'--output',output],cwd=ROOT,check=True);return ROOT/'build'/output
+def build(source,output):subprocess.run([sys.executable,ROOT/'scripts/build_release.py','--source',source,'--output',output],cwd=ROOT,check=True);return ROOT/'build'/output
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--pak',type=Path);args=parser.parse_args();out=ROOT/'build/reference/aas_routing_cache';out.mkdir(parents=True,exist_ok=True);fixture_path=out/'cluster_portal.aas';fixture_path.write_bytes(fixture());chain_path=out/'portal_chain.aas';chain_path.write_bytes(portal_chain_fixture());native=out/'oracle.exe'
     run(['cl','/nologo','/O2','/MT','/W4',ROOT/'tests/reference/aas_routing_cache_oracle.c',f'/Fe:{native}','/link','/Brepro'],out,msvc_env('x64'),out/'oracle-build.log');oracle=run([native],out).strip();expected='PASS: 5 native Baseq3 routing-cache scenarios / 10 exact observations'
     if oracle!=expected:raise RuntimeError(oracle)
     contracts=run([build('tests/aas_routing_cache_contracts.ml','aas_routing_cache_contracts.exe'),fixture_path,chain_path],ROOT).strip()
-    if contracts!='PASS: 30 AAS cluster/portal cache contracts':raise RuntimeError(contracts)
+    if contracts!='PASS: 31 AAS cluster/portal cache contracts':raise RuntimeError(contracts)
     print(oracle);print(contracts)
     if args.pak:
       retail=run([build('tests/aas_routing_cache_retail_probe.ml','aas_routing_cache_retail_probe.exe'),args.pak],ROOT).strip()

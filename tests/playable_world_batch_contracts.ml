@@ -46,6 +46,12 @@ function main(args)
   staged=worldBatch.buildMaterials(RenderData([textured,fallback,sky]),catalog,[false,false,true]);if staged is error then return staged end if
   vertexLit=worldBatch.buildMaterialsWithLighting(RenderData([textured]),catalog,[false,false,true],true);if vertexLit is error then return vertexLit end if
   count=count+require(numeric.readI32(staged.base.data,4)==7 and numeric.readI32(vertexLit.base.data,4)==-1 and vertexLit.base.data[116]==255 and vertexLit.base.data[117]==128 and vertexLit.base.data[118]==32,"vertex-light setting replaces the baked primary lightmap with BSP vertex colors")
+  lightmapShader=shaderParser.parseText("{\n{\nmap $lightmap\n}\n}","lightmap-only")
+  lightmapOnlyStage=materials.lightmapRuntimeStage(lightmapShader.stages[0])
+  lightmapOnlyMaterial=materials.Material(1,"lightmap-only","",void,-1,[lightmapOnlyStage],[],false,3.0,false,false,0.0,0.0,false)
+  lightmapOnlyBatch=worldBatch.buildMaterialsWithLighting(RenderData([textured]),materials.Catalog([lightmapOnlyMaterial],0,1,1,1,0,0),[false,false,false],true)
+  if lightmapOnlyBatch is error then return lightmapOnlyBatch end if
+  count=count+require(worldBatch.vertexLightPrimaryIndex(lightmapOnlyMaterial)==-1 and lightmapOnlyBatch.base.count==0 and len(lightmapOnlyBatch.passes)==1 and numeric.readI32(lightmapOnlyBatch.passes[0].commands.data,0)==7,"single lightmap stage remains drawable with vertex lighting")
   count=count+require(staged.sourceTriangles==3 and staged.drawableTriangles==2 and staged.skippedSky==1,"material filtering counts")
   count=count+require(staged.base.count==2 and len(staged.passes)==1 and staged.emittedTriangles==3,"retained material passes")
   count=count+require(staged.animatedPasses==1 and staged.uvModifiedPasses==1 and staged.blendedPasses==1 and staged.generatorPasses==1,"effect pass counts")

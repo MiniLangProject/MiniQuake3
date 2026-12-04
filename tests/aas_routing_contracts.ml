@@ -32,5 +32,8 @@ function main(args)
     end for
   end for
   checks=checks+1
+  savedAreaCount=map.counts[aas.LUMP_AREAS];map.counts[aas.LUMP_AREAS]=0
+  missingAreas=try(routing.create(state));map.counts[aas.LUMP_AREAS]=savedAreaCount
+  checks=checks+require(missingAreas is error and missingAreas.message=="AAS routing: map has no areas","public router rejects zero-area runtime")
   print("PASS: "+str(checks)+" AAS weighted routing contracts");return 0
 end function

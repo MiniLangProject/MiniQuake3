@@ -39,6 +39,7 @@ fogs=[void,[[-5.0,-5.0,-5.0],[5.0,5.0,5.0]],[[10.0,10.0,10.0],[20.0,20.0,20.0]]]
 check(state,tr.R_SpriteFogNum([0.0,0.0,0.0],1.0,fogs,false)==1,"R_SpriteFogNum overlap")
 check(state,tr.R_SpriteFogNum([5.0,0.0,0.0],0.0,fogs,false)==0,"R_SpriteFogNum strict edge")
 check(state,tr.R_SpriteFogNum([0.0,0.0,0.0],1.0,fogs,true)==0,"R_SpriteFogNum noworld")
+check(state,tr.R_SpriteFogNum([0.0,0.0,0.0],1.0,[void],false)==0 and tr.R_SpriteFogNum([0.0,0.0,0.0],1.0,[],false)==0,"R_SpriteFogNum no fog volumes")
 
 queue=ds.create(8);tr.R_AddDrawSurf(queue,"b",2,4,1,0);tr.R_AddDrawSurf(queue,"a",1,4,1,0);sorted=tr.R_SortDrawSurfs(queue)
 check(state,sorted[0].surface=="a" and sorted[1].surface=="b","draw-surface facade")
@@ -49,6 +50,7 @@ selected=tr.R_AddEntitySurfaces(entities,false,fogs,false,true);check(state,len(
 portalSelected=tr.R_AddEntitySurfaces(entities,true,fogs,false,true);check(state,len(portalSelected)==3 and portalSelected[0].entityIndex==1 and portalSelected[1].entityIndex==2 and portalSelected[2].entityIndex==3,"R_AddEntitySurfaces portal-view policy")
 beamSelected=tr.R_AddEntitySurfaces([Entity(tr.RT_BEAM,0,[0.0,0.0,0.0],1.0,tr.identityAxis(),false)],false,fogs,false,true);check(state,beamSelected[0].fogNum==1,"generated entity fog")
 check(state,len(tr.R_AddEntitySurfaces(entities,false,fogs,false,false))==0,"R_AddEntitySurfaces disabled")
+check(state,len(tr.R_AddEntitySurfaces([],false,fogs,false,true))==0,"R_AddEntitySurfaces accepts an empty scene")
 
 debug=tr.R_DebugPolygon(5,[[0.0,0.0,0.0],[1.0,0.0,0.0],[0.0,1.0,0.0]])
 check(state,debug.solid.color==[1,0,1] and not debug.solid.wireframe and debug.outline.wireframe and debug.outline.depthMax==0.0,"R_DebugPolygon passes")

@@ -37,5 +37,9 @@ function main(args)
   bad=clone(v4data);n.writeU32(bad,16+aas.LUMP_AREASETTINGS*8,28);count=count+req((try(aas.load(bad))) is error,"area/settings mismatch rejected")
   bad=clone(v4data);n.writeU32(bad,v4.offsets[aas.LUMP_EDGES]+aas.EDGE_SIZE,99);count=count+req((try(aas.load(bad))) is error,"edge vertex reference rejected")
   bad=clone(v4data);n.writeU32(bad,v4.offsets[aas.LUMP_NODES]+aas.NODE_SIZE+4,99);count=count+req((try(aas.load(bad))) is error,"node child reference rejected")
+  empty=bytes(aas.HEADER_SIZE,0);n.writeU32(empty,0,aas.AAS_ID);n.writeU32(empty,4,aas.AAS_VERSION_OLD)
+  for lump=0 to aas.LUMP_COUNT-1 n.writeU32(empty,12+lump*8,aas.HEADER_SIZE) end for
+  rejected=try(aas.load(empty));if not (rejected is error) then return error(7512,"zero-area AAS unexpectedly accepted") end if
+  count=count+req(rejected.message=="AAS: map has no areas","zero-area AAS rejected by the intended format check")
   print("PASS: "+str(count)+" AAS format contracts");return 0
 end function

@@ -150,9 +150,9 @@ function collectIcons(screen,config,assets,kinds,clientNum)
   for each name in screen.assets assetList.add(name) end for
   for each kind in screen.kinds kindList.add(kind) end for
   registered=maps.HashMap.new()
-  for index=0 to len(assets)-1
+  if len(assets)>0 then for index=0 to len(assets)-1
     if kinds[index]=="shaderNoMip" then registered.set(strings.toLowerAscii(assets[index]),true) end if
-  end for
+  end for end if
   icons=cgameInfo.baseItemIcons();bits=bytes(configValue(config,bg.CS_ITEMS))
   items=lists.List.withCapacity(cgameInfo.MAX_LOADING_ITEM_ICONS)
   for i=1 to len(icons)-1

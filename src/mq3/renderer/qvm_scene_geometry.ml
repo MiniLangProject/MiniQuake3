@@ -830,6 +830,8 @@ function addModelOptimized(output,decoded,selection,entityIndex,maxTrianglesPerS
   if decoded.backlerp<0.0 or decoded.backlerp>1.0 then return fail("MD3 backlerp outside zero to one") end if
   lighting=void
   if grid!=void and refdef!=void then lightOrigin=decoded.origin;if (decoded.renderfx&128)!=0 then lightOrigin=decoded.lightingOrigin end if;if (refdef.flags&1)!=0 then lighting=lightGrid.noWorldEntitySample(grid,lightOrigin) else lighting=lightGrid.entitySample(grid,lightOrigin) end if end if
+  // The MD3 loader accepts tag-only models with no render surfaces.
+  if len(model.surfaces)==0 then output.modelEntities=output.modelEntities+1;return void end if
   for surfaceIndex=0 to len(model.surfaces)-1
     surface=model.surfaces[surfaceIndex];limit=surface.mesh.numTriangles;if limit>maxTrianglesPerSurface then limit=maxTrianglesPerSurface end if
     if limit==0 then continue end if

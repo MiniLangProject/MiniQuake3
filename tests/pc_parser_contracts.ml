@@ -36,5 +36,8 @@ function main(args)
   count=count+req(pc.read(registry,0)==void and pc.location(registry,63)==void,"invalid handles fail")
   handles=[];for index=1 to 63 value=pc.load(registry,"main.menu");handles=handles+[value] end for
   count=count+req(handles[0]==1 and handles[62]==63 and pc.load(registry,"main.menu")==0,"63-source handle ceiling")
+  malformed=pc.Source("bad.menu",bytes("0x"),0,1,0);rejected=try(pc.raw(malformed))
+  count=count+req(rejected is error and rejected.message=="PC parser: hexadecimal literal requires a digit","bare hex prefix is a controlled lexer error")
+  count=count+req(pc.integerValue("0x",16,2)==0,"empty hex digit span never indexes past source")
   print("PASS: "+str(count)+" PC parser contracts");return 0
 end function

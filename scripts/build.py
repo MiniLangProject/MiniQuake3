@@ -124,6 +124,16 @@ def build_native(output,env):
         run(["cl", "/nologo", "/LD", "/O2", "/MT", ROOT / "native/udp_win64.c", "ws2_32.lib",
              "/link", "/Brepro", f"/out:{udp}"], output, env, output / "udp-abi-build.log")
         udp_stamp.write_text(json.dumps({"inputs":udp_inputs,"binary":sha(udp)},indent=2)+"\n")
+    userfiles=output / "miniquake3_userfiles.dll"
+    userfiles_stamp=output / "userfiles-abi-inputs.json"
+    userfiles_inputs={"source":sha(ROOT / "native/user_files_win32.c"),"compiler":inputs["compiler"],
+                      "flags":"/LD /O2 /W4 /WX /MT /Brepro"}
+    userfiles_previous=json.loads(userfiles_stamp.read_text()) if userfiles_stamp.exists() else {}
+    if not userfiles.exists() or userfiles_previous.get("inputs")!=userfiles_inputs or userfiles_previous.get("binary")!=sha(userfiles):
+        if not compiler_path: raise RuntimeError("MSVC cl.exe is required to rebuild miniquake3_userfiles.dll")
+        run(["cl", "/nologo", "/LD", "/O2", "/W4", "/WX", "/MT", ROOT / "native/user_files_win32.c",
+             "/link", "/Brepro", f"/out:{userfiles}"], output, env, output / "userfiles-abi-build.log")
+        userfiles_stamp.write_text(json.dumps({"inputs":userfiles_inputs,"binary":sha(userfiles)},indent=2)+"\n")
     winmain=output / "miniquake3_winmain.dll"
     winmain_stamp=output / "winmain-abi-inputs.json"
     winmain_inputs={"source":sha(ROOT / "native/win_main_win32.c"),"compiler":inputs["compiler"],

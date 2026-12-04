@@ -196,6 +196,7 @@ end function
 /// @param dlightBits Value assigned to `surface.dlightBits`.
 /// @param lights Indexed input read at `index`.
 function R_DlightFace(surface,dlightBits,lights)
+  if len(lights)==0 then surface.dlightBits=0;return 0 end if
   for index=0 to len(lights)-1 if (dlightBits&(1<<index))!=0 then distance=dot(lights[index].origin,surface.plane.normal)-surface.plane.dist;if distance<0.0-lights[index].radius or distance>lights[index].radius then dlightBits=dlightBits&(~(1<<index)) end if end if end for
   surface.dlightBits=dlightBits;return dlightBits
 end function
@@ -204,6 +205,7 @@ end function
 /// @param dlightBits Value assigned to `surface.dlightBits`.
 /// @param lights Indexed input read at `index`.
 function R_DlightGrid(surface,dlightBits,lights)
+  if len(lights)==0 then surface.dlightBits=0;return 0 end if
   for index=0 to len(lights)-1
     if (dlightBits&(1<<index))!=0 then light=lights[index];b=surface.bounds
       if light.origin[0]-light.radius>b[1][0] or light.origin[0]+light.radius<b[0][0] or light.origin[1]-light.radius>b[1][1] or light.origin[1]+light.radius<b[0][1] or light.origin[2]-light.radius>b[1][2] or light.origin[2]+light.radius<b[0][2] then dlightBits=dlightBits&(~(1<<index)) end if
@@ -262,6 +264,7 @@ function boundsOutside(bounds,frustum) return boxCull(bounds,frustum)==CULL_OUT 
 /// @param viewOrigin Value forwarded as `viewOrigin` to `mq3.renderer.tr_world_runtime.R_AddWorldSurface`.
 /// @param frustum Value forwarded as `frustum` to `mq3.renderer.tr_world_runtime.boundsOutside`.
 function R_AddBrushModelSurfaces(surfaces,surfaceIndexes,bounds,lights,needDlights,viewCount,noCull,noCurves,facePlaneCull,viewOrigin,frustum)
+  if len(surfaces)==0 then return [] end if
   if boundsOutside(bounds,frustum) then return [] end if;draws=[]
   for index=0 to len(surfaces)-1 draw=R_AddWorldSurface(surfaces[index],surfaceIndexes[index],needDlights,lights,viewCount,noCull,noCurves,facePlaneCull,viewOrigin,frustum);if draw!=void then draws=draws+[draw] end if end for
   return draws

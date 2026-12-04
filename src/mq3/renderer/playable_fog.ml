@@ -155,12 +155,14 @@ end function
 /// @param catalog Record providing `catalog.textureSlot`.
 function release(catalog) if catalog!=void and catalog.textureSlot>=0 then window.releaseTexture(catalog.textureSlot) end if;return void end function
 
-/// Computes `coordinates` from `[s,t]`.
+/// Computes the original fog lookup coordinates without allocating a pair.
 /// @param fog Record providing `fog.tcScale`, `fog.hasSurface`, `fog.surface`.
 /// @param position Three-component vector read at indices 0, 1, and 2.
 /// @param viewOrigin Three-component vector read at indices 0, 1, and 2.
 /// @param forward Three-component vector read at indices 0, 1, and 2.
-function coordinates(fog,position,viewOrigin,forward)
+/// Writes fog lookup coordinates into a reusable two-element buffer.
+/// @param result Writable UV pair reused by the per-frame fog batch update.
+function coordinatesInto(fog,position,viewOrigin,forward,result)
   dx=position[0]-viewOrigin[0];dy=position[1]-viewOrigin[1];dz=position[2]-viewOrigin[2]
   s=(dx*forward[0]+dy*forward[1]+dz*forward[2])*fog.tcScale+1.0/512.0
   t=31.0/32.0
@@ -173,7 +175,12 @@ function coordinates(fog,position,viewOrigin,forward)
       if pointT<0.0 then t=1.0/32.0 else t=31.0/32.0 end if
     end if
   end if
-  return [s,t]
+  result[0]=s;result[1]=t
+  return void
+end function
+/// Returns a new fog lookup UV pair for callers that retain coordinates.
+function coordinates(fog,position,viewOrigin,forward)
+  result=[0.0,0.0];coordinatesInto(fog,position,viewOrigin,forward,result);return result
 end function
 
 /// Returns `fogFactor(uv[0],uv[1])` from `mq3.renderer.playable_fog.density`.
@@ -223,19 +230,21 @@ end function
 /// @param catalog Record providing `catalog.fogs`.
 function build(renderData,catalog) return refresh(void,renderData,catalog) end function
 
-/// Computes `update` from `batch.commands.count` using `mq3.compat.numeric.trunc32`, `mq3.platform.playable_window.writeBatchI32`, `mq3.renderer.playable_fog.coordinates`.
+/// Updates the retained fog batch using reusable UV and color buffers per call.
 /// @param batch Record providing `batch.commands`, `batch.fogIndexes`, `batch.sourcePositions`.
 /// @param catalog Record providing `catalog.fogs`, `catalog.textureSlot`.
 /// @param viewOrigin Value forwarded as `viewOrigin` to `mq3.renderer.playable_fog.coordinates`.
 /// @param forward Value forwarded as `forward` to `mq3.renderer.playable_fog.coordinates`.
 function update(batch,catalog,viewOrigin,forward)
+  uv=[0.0,0.0];color=[0,0,0,255]
   for triangleIndex=0 to batch.commands.count-1
     fog=catalog.fogs[batch.fogIndexes[triangleIndex]];offset=triangleIndex*window.TRIANGLE_BATCH_RECORD_BYTES
     red=n.trunc32(fog.color[0]*255.0);green=n.trunc32(fog.color[1]*255.0);blue=n.trunc32(fog.color[2]*255.0)
+    color[0]=red;color[1]=green;color[2]=blue
     window.writeBatchI32(batch.commands.data,offset,catalog.textureSlot)
     for vertex=0 to 2
-      uv=coordinates(fog,batch.sourcePositions[triangleIndex][vertex],viewOrigin,forward);uvOffset=offset+32+vertex*32
-      window.writeBatchF32(batch.commands.data,uvOffset,uv[0]);window.writeBatchF32(batch.commands.data,uvOffset+4,uv[1]);window.writeBatchColor(batch.commands.data,offset+116+vertex*4,[red,green,blue,255])
+      coordinatesInto(fog,batch.sourcePositions[triangleIndex][vertex],viewOrigin,forward,uv);uvOffset=offset+32+vertex*32
+      window.writeBatchF32(batch.commands.data,uvOffset,uv[0]);window.writeBatchF32(batch.commands.data,uvOffset+4,uv[1]);window.writeBatchColor(batch.commands.data,offset+116+vertex*4,color)
     end for
   end for
   return batch.commands.count

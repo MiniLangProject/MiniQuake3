@@ -81,10 +81,10 @@ function runMenu(archive,bootstrapMap,qvmRoot,session,openLevelSelect)
   catalog=void
   // Returning from a match can keep its live fullscreen GL context. Reuse it
   // when the requested mode still matches, avoiding a desktop mode reset.
-  mode=desktopVideo.reuseForMatch(state.context.cvars,session.videoWidth,session.videoHeight)
-  if mode==void then mode=desktopVideo.open(state.context.cvars) end if
+  mode=desktopVideo.reuseForMatch(state.context.cvars,session.videoWidth,session.videoHeight,session.videoFallback)
+  if mode==void then mode=desktopVideo.open(state.context.cvars,session.videoMode) end if
   if mode is error then return abortMenu(state,session,catalog,mode) end if
-  session.videoWidth=mode.width;session.videoHeight=mode.height
+  session.videoWidth=mode.width;session.videoHeight=mode.height;session.videoFallback=mode.fallback;session.videoMode=mode
   window.setTitle("MiniQuake3 | Main Menu")
   loading=window.showLoading(10,"Starting original Quake III menu");if loading is error then return abortMenu(state,session,catalog,loading) end if
   if not loading then return abortMenu(state,session,catalog,0) end if
@@ -126,9 +126,9 @@ function runMenu(archive,bootstrapMap,qvmRoot,session,openLevelSelect)
     nativeEvents=window.inputEvents(256);if nativeEvents is error then return abortMenu(state,session,catalog,nativeEvents) end if
     toggleFullscreen=window.takeVideoRestart()
     if session.videoRestart or toggleFullscreen then
-      session.videoRestart=false;updatedMode=try(desktopVideo.apply(state.context.cvars,toggleFullscreen))
+      session.videoRestart=false;updatedMode=try(desktopVideo.apply(state.context.cvars,toggleFullscreen,mode))
       if not (updatedMode is error) then
-        mode=updatedMode;session.videoWidth=mode.width;session.videoHeight=mode.height
+        mode=updatedMode;session.videoWidth=mode.width;session.videoHeight=mode.height;session.videoFallback=mode.fallback;session.videoMode=mode
         // apply creates a fresh GL context, so the old texture names no longer
         // refer to the decoded menu images even when the mode is unchanged.
         uploaded=qvm2d.upload(catalog);if uploaded is error then return abortMenu(state,session,catalog,uploaded) end if

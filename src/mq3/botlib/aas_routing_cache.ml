@@ -671,14 +671,14 @@ function getU16(data,offset) return data[offset]|(data[offset+1]<<8) end functio
 /// Return `RCD_RECORD_HEADER_SIZE+len(value.travelTimes)*3` for `recordSize`.
 /// @param value Value record; accesses `travelTimes`.
 function recordSize(value) return RCD_RECORD_HEADER_SIZE+len(value.travelTimes)*3 end function
-/// Set `data[offset+RCD_RECORD_HEADER_SIZE+count*2+index]` to `value.reachabilities[index]&255` in `mq3.botlib.aas_routing_cache.writeRecord`. Return paths include `offset+size`.
+/// Serialize a route record, including valid zero-length cost arrays.
 /// @param data Array or byte sequence accessed at `offset` and `offset+1`. Entries are written in place.
 /// @param offset Offset into the buffer or sequence used by this operation.
 /// @param type Value passed as argument 3 to `mq3.compat.numeric.writeU32`.
 /// @param value Value record; accesses `travelTimes`, `cluster`, `goalAreaNum`, `travelFlags` and `reachabilities`.
 function writeRecord(data,offset,type,value)
   count=len(value.travelTimes);size=recordSize(value);n.writeU32(data,offset,size);n.writeU32(data,offset+4,type);n.writeU32(data,offset+8,value.cluster);n.writeU32(data,offset+12,value.goalAreaNum);n.writeU32(data,offset+16,value.travelFlags);n.writeU32(data,offset+20,count)
-  for index=0 to count-1 putU16(data,offset+RCD_RECORD_HEADER_SIZE+index*2,value.travelTimes[index]);data[offset+RCD_RECORD_HEADER_SIZE+count*2+index]=value.reachabilities[index]&255 end for
+  if count>0 then for index=0 to count-1 putU16(data,offset+RCD_RECORD_HEADER_SIZE+index*2,value.travelTimes[index]);data[offset+RCD_RECORD_HEADER_SIZE+count*2+index]=value.reachabilities[index]&255 end for end if
   return offset+size
 end function
 /// Apply `mq3.botlib.aas_routing_cache.sync`, `mq3.botlib.aas_routing_cache.recordSize` and `mq3.botlib.aas_routing_cache.mapCrc` while evaluating `encodeRcd`. Return paths include `data`.
@@ -693,7 +693,7 @@ function encodeRcd(cache)
   for each value in cache.areaCaches offset=writeRecord(data,offset,1,value) end for
   return data
 end function
-/// Apply `mq3.format.aas.cluster` and `mq3.botlib.aas_routing_cache.getU16` while evaluating `decodeRecord`. Return paths include `[value,offset+size]`.
+/// Decode a route record, including valid zero-length cost arrays. Return paths include `[value,offset+size]`.
 /// @param cache Routing cache state; accesses `router`.
 /// @param data Array or byte sequence accessed at `offset` and `offset+1`.
 /// @param offset Offset into the buffer or sequence used by this operation.
@@ -707,7 +707,7 @@ function decodeRecord(cache,data,offset,expectedType,generation,serial)
   if cluster<=0 or cluster>=cache.router.runtime.map.counts[aas.LUMP_CLUSTERS] or goal<=0 or goal>=cache.router.runtime.map.counts[aas.LUMP_AREAS] then return error(7544,"RCD: cache key outside map") end if
   expected=0;if type==0 then expected=cache.router.runtime.map.counts[aas.LUMP_PORTALS] else clusterValue=aas.cluster(cache.router.runtime.map,cluster);if clusterValue is error then return clusterValue end if;expected=clusterValue.numReachabilityAreas end if
   if count!=expected then return error(7544,"RCD: routing array count mismatch") end if
-  times=array(count,0);reaches=array(count,0);for index=0 to count-1 times[index]=getU16(data,offset+RCD_RECORD_HEADER_SIZE+index*2);reaches[index]=data[offset+RCD_RECORD_HEADER_SIZE+count*2+index] end for
+  times=array(count,0);reaches=array(count,0);if count>0 then for index=0 to count-1 times[index]=getU16(data,offset+RCD_RECORD_HEADER_SIZE+index*2);reaches[index]=data[offset+RCD_RECORD_HEADER_SIZE+count*2+index] end for end if
   value=void;if type==0 then value=PortalCache(cluster,goal,flags,times,reaches,generation,serial) else value=AreaCache(cluster,goal,flags,times,reaches,generation,serial) end if
   return [value,offset+size]
 end function

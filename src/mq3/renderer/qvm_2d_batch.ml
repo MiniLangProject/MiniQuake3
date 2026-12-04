@@ -315,6 +315,10 @@ function loadMaterial(archive,index,quad,nextSlot,endSlot)
   entry=shaderIndex.find(index,name);stages=[]
   if entry!=void then
     resolved=materials.runtimeStages(archive,index,name,nextSlot,endSlot);stages=resolved[0];nextSlot=resolved[1];noMip=resolved[6];clampTime=resolved[7]
+    // $lightmap has no texture slot in the 2D renderer. Keep only stages
+    // that can be drawn as screen quads; an all-lightmap shader uses the
+    // ordinary image/checker fallback below.
+    drawable=[];for each stage in stages if len(stage.slots)>0 then drawable=drawable+[stage] end if end for;stages=drawable
   end if
   if len(stages)==0 then
     loaded=materials.loadImage(archive,name);imageName=name;image=void

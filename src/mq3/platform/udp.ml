@@ -64,7 +64,8 @@ extern function mq3_udp_recv(socket as ptr,data as ptr,capacity as i32,metadata 
 /// @param socket Raw socket handle created by mq3_udp_socket.
 /// @returns 0 on success; the Winsock error code on failure.
 extern function mq3_udp_close(socket as ptr) from "miniquake3_udp.dll" returns i32
-/// Negotiates a SOCKS5 UDP association and writes the relay endpoint.
+/// Negotiates a SOCKS5 UDP association and writes the relay endpoint. The
+/// Windows bridge bounds DNS lookup, TCP connect, and handshake waits.
 /// @param server SOCKS5 server hostname passed as a wide string.
 /// @param port IPv4 port number in host order.
 /// @param username SOCKS5 username passed as a wide string.

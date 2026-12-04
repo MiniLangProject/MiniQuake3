@@ -46,9 +46,14 @@ int main(void) {
     playable_window_invalidate_world_triangle_batch((const unsigned char *)&value);
     if(!drawSample(&value,0,reference) || !drawSample(&value,1,changed) ||
             memcmp(reference,changed,sizeof(changed)) || !memcmp(actual,changed,sizeof(changed))) return 5;
-    if(!playable_window_upload_texture(5,blue,1,1)) return 6;
-    if(!drawSample(&value,0,reference) || !drawSample(&value,1,actual) ||
-            memcmp(reference,actual,sizeof(actual)) || !memcmp(changed,actual,sizeof(actual))) return 7;
+    {
+        unsigned int version=hardwareStaticTextureVersion,uploads=hardwareStaticUploads;
+        if(!playable_window_upload_texture(5,blue,1,1)) return 6;
+        if(hardwareStaticTextureVersion!=version) return 14;
+        if(!drawSample(&value,0,reference) || !drawSample(&value,1,actual) ||
+                memcmp(reference,actual,sizeof(actual)) || !memcmp(changed,actual,sizeof(actual))) return 7;
+        if(hardwareStaticUploads!=uploads) return 15;
+    }
     if(!playable_window_upload_texture(5,uvTexture,2,1) || !playable_window_gpu_uv_matrix_available()) return 9;
     value=sampleTriangle();
     { int corner;for(corner=0;corner<3;++corner) value.vertex[corner][3]=0.75f; }
@@ -61,6 +66,14 @@ int main(void) {
     playable_window_end_gpu_uv_matrix();
     mq_glReadPixels(0,0,128,128,GL_BGRA_EXT,GL_UNSIGNED_BYTE,actual);
     if(mq_glGetError()!=GL_NO_ERROR || memcmp(reference,actual,sizeof(actual))) return 13;
+    {
+        unsigned int version=hardwareStaticTextureVersion;
+        playable_window_release_texture(5);
+        if(hardwareStaticTextureVersion!=version+1u ||
+                hardwareStaticBatchFind((const unsigned char *)&value,1)) return 16;
+        if(!playable_window_upload_texture(5,red,1,1) ||
+                hardwareStaticTextureVersion!=version+2u) return 17;
+    }
     playable_window_shutdown();
     if(hardwareStaticBatches[0].buffer || hardwareStaticBatches[1].buffer ||
             hardwareStaticBatches[2].buffer || hardwareStaticBatches[3].buffer) return 8;

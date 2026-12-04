@@ -133,7 +133,7 @@ end function
 /// @param noWorldModel Input tested by `noWorldModel`.
 function computeFogNum(fogs,origin,frame,noWorldModel)
   if noWorldModel then return 0 end if
-  if fogs==void then return 0 end if
+  if fogs==void or len(fogs)<=1 then return 0 end if
   if not valid3(origin) or frame==void or not valid3(frame.localOrigin) or frame.radius<0.0 then return fail("invalid fog sphere") end if
   localOrigin=[];for axis=0 to 2 localOrigin=localOrigin+[numeric.fadd(origin[axis],frame.localOrigin[axis])] end for
   for fogIndex=1 to len(fogs)-1

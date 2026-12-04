@@ -1,6 +1,8 @@
 import mq3.renderer.md3_entity as entity
 import mq3.compat.numeric as numeric
 
+struct FogFrame localOrigin radius end struct
+
 function req(value,label) if not value then return error(7696,"MD3 entity contract: "+label) end if;return 1 end function
 function matrix() value=array(16,0.0);value[5]=1.0;value[11]=-1.0;return value end function
 function main(args)
@@ -32,6 +34,8 @@ function main(args)
   count=count+req(entity.computeLod(4,mins,maxs,[100.0,0.0,0.0],origin,forward,projection,1.0,-9)==0,"negative bias clamps")
   count=count+req(entity.computeLod(1,mins,maxs,[100.0,0.0,0.0],origin,forward,projection,5.0,9)==0,"single LOD remains zero")
   count=count+req(try(entity.computeLod(0,mins,maxs,origin,origin,forward,projection,5.0,0)) is error,"empty LOD set rejected")
+  fogFrame=FogFrame([0.0,0.0,0.0],5.0)
+  count=count+req(entity.computeFogNum([void],[0.0,0.0,0.0],fogFrame,false)==0 and entity.computeFogNum([],[0.0,0.0,0.0],fogFrame,false)==0,"MD3 without BSP fog volumes uses fog zero")
   count=count+req(numeric.floatBits(entity.projectRadius(-5.0,[100.0,0.0,0.0],origin,forward,projection))==numeric.floatBits(numeric.f32(0.05)),"projected radius takes absolute value")
   print("PASS: "+str(count)+" MD3 entity contracts");return 0
 end function

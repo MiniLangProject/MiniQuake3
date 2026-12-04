@@ -39,6 +39,13 @@ function main(args)
   restoredRoute=cache.query(restoredStore,1,void,6,routing.TFL_DEFAULT);checks=checks+require(restoredRoute.travelTime==18 and restoredRoute.reachNum==1 and restoredStore.portalHits>0,"restored propagation is used by the live route query")
   damaged=slice(dump,0,len(dump));damaged[16]=damaged[16]^1;beforePortals=len(restoredStore.portalCaches);checks=checks+require(not cache.decodeRcd(restoredStore,damaged) and len(restoredStore.portalCaches)==beforePortals,"map CRC mismatch rejects file without destroying live cache")
   truncated=slice(dump,0,len(dump)-1);checks=checks+require(not cache.decodeRcd(restoredStore,truncated),"truncated RCD record is rejected")
+  emptyArea=cache.AreaCache(1,1,routing.TFL_DEFAULT,[],[],0,1);emptyRecord=bytes(cache.RCD_RECORD_HEADER_SIZE,0)
+  written=cache.writeRecord(emptyRecord,0,1,emptyArea)
+  clusterOffset=chainMap.offsets[aas.LUMP_CLUSTERS]+aas.CLUSTER_SIZE
+  oldReachCount=numeric.readI32(chainMap.data,clusterOffset+4);numeric.writeU32(chainMap.data,clusterOffset+4,0)
+  decodedEmpty=cache.decodeRecord(chain,emptyRecord,0,1,0,1)
+  numeric.writeU32(chainMap.data,clusterOffset+4,oldReachCount)
+  checks=checks+require(written==cache.RCD_RECORD_HEADER_SIZE and not (decodedEmpty is error) and len(decodedEmpty[0].travelTimes)==0 and len(decodedEmpty[0].reachabilities)==0 and decodedEmpty[1]==cache.RCD_RECORD_HEADER_SIZE,"zero-count RCD record roundtrips without an array access")
   cache.clear(chain);checks=checks+require(len(chain.portalCaches)==0 and chain.portalHits==0 and chain.portalMisses==0 and chain.portalUpdates==0 and chain.portalEvictions==0,"portal cache reset clears storage and counters")
   print("PASS: "+str(checks)+" AAS cluster/portal cache contracts");return 0
 end function

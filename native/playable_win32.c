@@ -2100,6 +2100,10 @@ static int uploadTexture(int slot, const unsigned char *rgba,
         }
     }
     texture = &textures[slot];
+    /* Cached world vertices bake only whether a texture slot is occupied,
+     * not its pixels. A video frame replacing an occupied slot needs no
+     * world VBO rebuild; a newly occupied slot changes fallback coloring. */
+    if (!texture->pixels) ++hardwareStaticTextureVersion;
     if (texture->pixels) {
         int level;
         VirtualFree(texture->pixels, 0, MEM_RELEASE);
@@ -2110,7 +2114,6 @@ static int uploadTexture(int slot, const unsigned char *rgba,
         texture->mipPixels[i] = 0;texture->mipWidths[i] = 0;texture->mipHeights[i] = 0;
     }
     texture->pixels = copy;
-    ++hardwareStaticTextureVersion;
     texture->width = width;
     texture->height = height;
     texture->widthMask = (width & (width - 1)) == 0 ? width - 1 : -1;
@@ -2168,9 +2171,9 @@ PLAYABLE_API void playable_window_release_texture(int slot) {
     playableTexture *texture;
     if (slot < 0 || slot >= PLAYABLE_TEXTURE_SLOTS) return;
     hardwareReleaseTexture(slot);
-    ++hardwareStaticTextureVersion;
     texture = &textures[slot];
     if (texture->pixels) {
+        ++hardwareStaticTextureVersion;
         int level;
         VirtualFree(texture->pixels, 0, MEM_RELEASE);
         for (level = 1; level < texture->mipLevelCount; ++level) {

@@ -247,6 +247,7 @@ end function
 /// @param current Indexed input read at `index`.
 function maskChanged(previous,current)
   if len(previous)!=len(current) then return true end if
+  if len(current)==0 then return false end if
   for index=0 to len(current)-1 if previous[index]!=current[index] then return true end if end for
   return false
 end function

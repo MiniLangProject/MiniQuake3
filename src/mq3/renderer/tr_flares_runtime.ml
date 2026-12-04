@@ -156,7 +156,7 @@ end function
 /// @param state Record providing `state.enabled`, `state.fogCatalog`.
 /// @param lights Indexed input read at `index`.
 function RB_AddDlightFlares(state,lights)
-  if state==void or not state.enabled then return 0 end if;if lights==void then return 0 end if;count=0
+  if state==void or not state.enabled then return 0 end if;if lights==void or len(lights)==0 then return 0 end if;count=0
   for index=0 to len(lights)-1 light=lights[index];fogNum=playable.fogIndexAt(state.fogCatalog,light.origin);flare=RB_AddFlare(state,"dlight:"+str(index),fogNum,light.origin,light.color,void);if flare!=void then count=count+1 end if end for;return count
 end function
 /// Updates `state.tests`, `state.finishCalled` in `mq3.renderer.tr_flares_runtime.RB_TestFlare`; returns `playable.updateState(flare,visible,state.time,state.fadeRate)`.

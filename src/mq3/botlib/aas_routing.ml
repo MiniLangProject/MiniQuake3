@@ -166,10 +166,12 @@ end struct
 /// @param message Message text supplied to the diagnostic or chat operation.
 function fail(message) return error(7530,"AAS routing: "+message) end function
 /// Build routing settings, reachability records and travel masks from an initialized AAS map.
+/// Reject runtimes without a map or at least the reserved area-zero record.
 /// @param runtime AAS routing runtime; accesses `initialized` and `map`.
 function create(runtime)
-  if runtime==void or not runtime.initialized then return fail("runtime missing") end if
+  if runtime==void or not runtime.initialized or runtime.map==void then return fail("runtime missing") end if
   areaCount=runtime.map.counts[aas.LUMP_AREAS];reachCount=runtime.map.counts[aas.LUMP_REACHABILITY]
+  if areaCount==0 then return fail("map has no areas") end if
   settings=array(areaCount,void);reaches=array(reachCount,void)
   if areaCount>0 then for index=0 to areaCount-1 value=aas.areaSettings(runtime.map,index);if value is error then return value end if;settings[index]=value end for end if
   if reachCount>0 then for index=0 to reachCount-1 value=aas.reachability(runtime.map,index);if value is error then return value end if;reaches[index]=value end for end if

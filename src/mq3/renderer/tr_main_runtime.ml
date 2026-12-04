@@ -339,7 +339,7 @@ end function
 /// @param fogBounds Indexed input read at `i`.
 /// @param noworld Input tested by `noworld or fogBounds==void`.
 function R_SpriteFogNum(origin,radius,fogBounds,noworld)
-  if noworld or fogBounds==void then return 0 end if
+  if noworld or fogBounds==void or len(fogBounds)<=1 then return 0 end if
   for i=1 to len(fogBounds)-1
     fog=fogBounds[i];inside=true
     for j=0 to 2 if origin[j]-radius>=fog[1][j] or origin[j]+radius<=fog[0][j] then inside=false end if end for
@@ -376,7 +376,7 @@ function R_SortDrawSurfs(queue) return draw.sortQueue(queue) end function
 /// @param noworld Value forwarded as `noworld` to `mq3.renderer.tr_main_runtime.R_SpriteFogNum`.
 /// @param drawEntities Input tested by `not drawEntities`.
 function R_AddEntitySurfaces(entities,isPortal,fogBounds,noworld,drawEntities)
-  output=[];if not drawEntities then return output end if
+  output=[];if not drawEntities or len(entities)==0 then return output end if
   for index=0 to len(entities)-1
     entity=entities[index]
     if (entity.renderfx&policy.RF_FIRST_PERSON)!=0 and isPortal then continue end if

@@ -12,6 +12,8 @@ function main(args)
   missing=mapLoading.create(archive,"absent_map","localhost",true);if missing.assets[0]!="menu/art/unknownmap" then return error(7682,"unknownmap fallback") end if
   config=array(bg.CS_PLAYERS+3,"")
   config[0]="\\mapname\\q3dm1\\g_gametype\\2\\fraglimit\\10";config[3]="Arena Gate"
+  mapLoading.collectIcons(screen,config,[],[],0)
+  if len(screen.assets)!=3 or len(screen.loadingInfo.itemIcons)!=0 or len(screen.loadingInfo.playerIcons)!=0 then return error(7682,"empty cgame asset registry") end if
   cmds=mapLoading.layout(screen,"maps/q3dm1.bsp",640,480,config)
   if screen.assets[0]!="levelshots/q3dm1" or cmds[0].shader!=1 or cmds[1].shader!=2 or cmds[1].values[6]!=2.5 or cmds[1].values[7]!=2.0 then return error(7682,"levelshot/detail commands") end if
   rows=array(480,0)

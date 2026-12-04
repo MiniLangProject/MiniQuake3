@@ -45,6 +45,10 @@ function main(args)
   scene.addPolys(state,7,3,verts,1);refdef=Refdef([[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]],[-5.0,4.0,2.0],1000)
   output=geometry.build(state,["model"],[fixtureModel()],refdef,8);if output is error then return output end if
   count=count+req(output.modelEntities==1 and output.spriteEntities==1 and output.polySurfaces==1,"submission counts")
+  tagOnly=fixtureModel();tagOnly.numSurfaces=0;tagOnly.surfaces=[]
+  tagState=scene.create(1,0);tagState.registered=true;scene.addEntity(tagState,0,basePayload([10.0,20.0,30.0]))
+  tagGeometry=geometry.build(tagState,["model"],[tagOnly],refdef,8);if tagGeometry is error then return tagGeometry end if
+  count=count+req(tagGeometry.modelEntities==1 and len(tagGeometry.triangles)==0,"MD3 without surfaces remains a valid rendered entity")
   count=count+req(len(output.triangles)==4,"expanded triangle count")
   count=count+req(output.triangles[0].positions[0]==[11.0,20.0,30.0],"model entity transform")
   count=count+req(output.triangles[0].texCoords[1]==[1.0,0.0] and output.triangles[0].shaderName=="models/unit","MD3 surface material")

@@ -284,6 +284,7 @@ python scripts/test_default_launcher.py
 python scripts/test_default_exe_startup.py
 python scripts/test_desktop_video_retail.py
 python scripts/test_desktop_session_retail.py --data-root build --published
+python scripts/test_qvm_boot_cleanup_retail.py --data-root build
 python scripts/test_desktop_cinematic_retail.py --data-root build
 $env:MQ3_BUILD_TOOLCHAIN = "release"
 python scripts/test_singleplayer_bot_retail.py --data-root build
@@ -303,6 +304,11 @@ The single-player bot script also checks that Crash attacks without the
 player firing and that the original scoreboard still lists both clients.
 The arena test checks all 30 Retail maps over 30 frames each; the bot test
 spawns all 32 Retail profiles and checks active commands over 120 frames each.
+The QVM cleanup probe forces bootstrap and loading errors against the Retail
+QVMs in a temporary configuration root. It checks that the game VM shuts down,
+that a desktop match can return to the existing GL window, and that a direct
+launch closes its window. Failed loads release their uploaded texture slots,
+including BSP lightmaps, before the next menu starts.
 
 ### Audit core regressions
 

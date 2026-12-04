@@ -125,14 +125,14 @@ function intEpair(state,entity,key) pair=epair(state,entity,key);if not pair[0] 
 /// @param entity Value used by `epair` in `if state==void or entity<1 or entity>=len(state.bspEntities) then return [false,""] end if`.
 /// @param key Lookup key or field name used by the operation.
 function vectorEpair(state,entity,key) pair=epair(state,entity,key);if not pair[0] then return [false,[0.0,0.0,0.0]] end if;value=textNumbers.vector(pair[1],[0.0,0.0,0.0]);return [value[0]==3,value[1]] end function
-/// Find an item definition by exact class name and return its index, or -1 when absent.
+/// Find an item definition by exact class name and return its index, or -1 when absent or the table is empty.
 /// @param items Array or byte sequence accessed at `index`.
 /// @param classname Value used by `findClass` in `for index=0 to len(items)-1 if items[index].classname==classname then return index end if end for`.
-function findClass(items,classname) if items==void or items is error then return -1 end if;for index=0 to len(items)-1 if items[index].classname==classname then return index end if end for;return -1 end function
-/// Find an item definition by model index and return its table index, or -1 when absent.
+function findClass(items,classname) if items==void or items is error or len(items)==0 then return -1 end if;for index=0 to len(items)-1 if items[index].classname==classname then return index end if end for;return -1 end function
+/// Find an item definition by model index and return its table index, or -1 when absent or the table is empty.
 /// @param items Array or byte sequence accessed at `index`.
 /// @param modelIndex Value used by `findModel` in `for index=0 to len(items)-1 if items[index].modelIndex==modelIndex then return index end if end for`.
-function findModel(items,modelIndex) if items==void or items is error then return -1 end if;for index=0 to len(items)-1 if items[index].modelIndex==modelIndex then return index end if end for;return -1 end function
+function findModel(items,modelIndex) if items==void or items is error or len(items)==0 then return -1 end if;for index=0 to len(items)-1 if items[index].modelIndex==modelIndex then return index end if end for;return -1 end function
 /// Test `a[0]==b[0] and a[1]==b[1] and a[2]==b[2]` as the condition for `equalVector`.
 /// @param a Three-component array; components 0, 1 and 2 are used in their stored order.
 /// @param b Three-component array; components 0, 1 and 2 are used in their stored order.
@@ -198,7 +198,7 @@ function initialize(state)
   state.levelItems=[];state.numLevelItems=0;state.initialized=false
   items=itemWeights.ensureItems(state.itemRuntime);if items is error then return items end if
   if state.aas==void or not state.aas.initialized then return 0 end if
-  for entity=1 to len(state.bspEntities)-1
+  if len(state.bspEntities)>1 then for entity=1 to len(state.bspEntities)-1
     classnamePair=epair(state,entity,"classname");if not classnamePair[0] then continue end if
     itemInfo=findClass(items,classnamePair[1]);if itemInfo<0 then continue end if
     originPair=vectorEpair(state,entity,"origin");if not originPair[0] then continue end if
@@ -214,7 +214,7 @@ function initialize(state)
     levelItem=BotLevelItem(state.numLevelItems,itemInfo,flags,weight,copyVector(located[1]),located[0],copyVector(located[1]),0,0.0)
     // AddLevelItemToList inserts at the head.
     state.levelItems=[levelItem]+state.levelItems
-  end for
+  end for end if
   state.initialized=true;return state.numLevelItems
 end function
 /// Return an item array with the selected position removed while preserving the order of the remaining entries.
@@ -245,11 +245,11 @@ function update(state)
     item=state.levelItems[index];if item.timeout!=0.0 and item.timeout<now then state.levelItems=removeAt(state.levelItems,index) else index=index+1 end if
   end while
   if state.aasEntities==void then return 0 end if
-  for entity=1 to len(state.aasEntities.entities)-1
+  if len(state.aasEntities.entities)>1 then for entity=1 to len(state.aasEntities.entities)-1
     info=state.aasEntities.entities[entity]
     if info==void or not info.valid or info.type!=ET_ITEM or info.modelindex==0 or not equalVector(info.origin,info.lastVisOrigin) then continue end if
     linked=-1
-    for itemIndex=0 to len(state.levelItems)-1 if state.levelItems[itemIndex].entityNum==entity and entity!=0 then linked=itemIndex;break end if end for
+    if len(state.levelItems)>0 then for itemIndex=0 to len(state.levelItems)-1 if state.levelItems[itemIndex].entityNum==entity and entity!=0 then linked=itemIndex;break end if end for end if
     if linked>=0 then
       levelItem=state.levelItems[linked]
       if items[levelItem.itemInfo].modelIndex!=info.modelindex then state.levelItems=removeAt(state.levelItems,linked)
@@ -257,10 +257,10 @@ function update(state)
       continue
     end if
     matched=-1
-    for itemIndex=0 to len(state.levelItems)-1
+    if len(state.levelItems)>0 then for itemIndex=0 to len(state.levelItems)-1
       candidate=state.levelItems[itemIndex]
       if candidate.entityNum==0 and permitted(state,candidate) and items[candidate.itemInfo].modelIndex==info.modelindex and distance(candidate.origin,info.origin)<30.0 then matched=itemIndex;break end if
-    end for
+    end for end if
     if matched>=0 then
       levelItem=state.levelItems[matched];levelItem.entityNum=entity
       if not equalVector(levelItem.origin,info.origin) then located=place(state,info.origin,items[levelItem.itemInfo].mins,items[levelItem.itemInfo].maxs,false);levelItem.origin=copyVector(info.origin);levelItem.goalAreaNum=located[0];levelItem.goalOrigin=copyVector(located[1]) end if
@@ -271,7 +271,7 @@ function update(state)
     if jumpPadArea(state,located[0]) then continue end if
     dropped=BotLevelItem(state.numLevelItems+entity,itemInfo,0,0.0,copyVector(info.origin),located[0],copyVector(located[1]),entity,n.fadd(now,30.0))
     state.levelItems=[dropped]+state.levelItems
-  end for
+  end for end if
   return len(state.levelItems)
 end function
 /// Update `state.levelItems`, `state.numLevelItems`, `state.initialized` and `state.aasEntities` and related state during `shutdown`.

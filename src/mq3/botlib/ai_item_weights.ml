@@ -377,10 +377,10 @@ function parseWeightConfig(runtime,filename)
   end while
 end function
 
-/// Find the index of a named fuzzy weight, returning -1 when the configuration or weight is absent.
+/// Find the index of a named fuzzy weight, returning -1 when the configuration is empty or the weight is absent.
 /// @param config Configuration record; accesses `weights`.
 /// @param name Lookup text matched against `config.weights[index].name`.
-function findWeight(config,name) if config==void then return -1 end if;for index=0 to len(config.weights)-1 if config.weights[index].name==name then return index end if end for;return -1 end function
+function findWeight(config,name) if config==void or len(config.weights)==0 then return -1 end if;for index=0 to len(config.weights)-1 if config.weights[index].name==name then return index end if end for;return -1 end function
 /// Apply `mq3.botlib.ai_item_weights.findWeight` while evaluating `itemWeightIndex`.
 /// @param config Configuration record; accesses `weights`.
 /// @param items Value used by `itemWeightIndex` in `for each item in items result=result+[findWeight(config,item.classname)] end for`.

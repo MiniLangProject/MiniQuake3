@@ -1,5 +1,6 @@
 import mq3.renderer.playable_fog as fog
 import mq3.compat.numeric as n
+import mq3.platform.playable_window as window
 
 struct Vertex position end struct
 struct Triangle vertices fogIndex end struct
@@ -23,6 +24,11 @@ function main(args)
   count=count+require(batch.commands.count==1 and len(batch.sourcePositions)==1,"fogged triangle becomes a retained overlay")
   fog.update(batch,catalog,[0.0,0.0,0.0],[1.0,0.0,0.0]);count=count+require(n.readI32(batch.commands.data,0)==319 and batch.commands.data[116]==63 and batch.commands.data[117]==127 and batch.commands.data[118]==191 and batch.commands.data[119]==255,"fog overlay binds lookup and writes opaque retail vertex color")
   count=count+require(near(n.bitsFloat(n.readU32(batch.commands.data,32)),25.0/800.0+1.0/512.0,0.00001) and near(n.bitsFloat(n.readU32(batch.commands.data,36)),31.0/32.0,0.00001),"fog overlay writes view-dependent lookup coordinates")
+  alternate=fog.Fog("alternate",[1.0,0.0,0.0],50.0,1.0/400.0,[[-10.0,-10.0,-10.0],[10.0,10.0,10.0]],[0.0,0.0,0.0,0.0],false)
+  mixedCatalog=fog.Catalog([void,volume,alternate],319,image)
+  mixed=fog.build(RenderData([Triangle([a,b,c],1),Triangle([a,b,c],2)]),mixedCatalog)
+  fog.update(mixed,mixedCatalog,[0.0,0.0,0.0],[1.0,0.0,0.0]);second=window.TRIANGLE_BATCH_RECORD_BYTES
+  count=count+require(near(n.bitsFloat(n.readU32(mixed.commands.data,32)),25.0/800.0+1.0/512.0,0.00001) and near(n.bitsFloat(n.readU32(mixed.commands.data,second+32)),25.0/400.0+1.0/512.0,0.00001) and mixed.commands.data[116]==63 and mixed.commands.data[second+116]==255 and mixed.commands.data[second+117]==0,"reused fog scratch buffers keep distinct triangle UVs and colors")
   savedCommands=batch.commands;savedPositions=batch.sourcePositions;moved=Vertex([30.0,0.0,0.0]);refreshed=fog.refresh(batch,RenderData([Triangle([moved,b,c],1)]),catalog)
   count=count+require(refreshed==batch and refreshed.commands==savedCommands and refreshed.sourcePositions==savedPositions and refreshed.sourcePositions[0][0]==moved.position and refreshed.commands.count==1,"same-size fog refresh reuses storage and replaces moving geometry")
   count=count+require(near(n.bitsFloat(n.readU32(refreshed.commands.data,20)),30.0,0.00001),"retained fog command contains the new world position")

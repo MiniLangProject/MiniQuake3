@@ -108,13 +108,13 @@ function apply(state,assets,kinds,oldName,newName,offset)
   if entry==void then entry=Entry(stripped(oldName),newName,offset,[]);state.entries=state.entries+[entry]
   else entry.newName=newName;entry.timeOffset=offset end if
   changed=0
-  for index=0 to len(assets)-1
+  if len(assets)>0 then for index=0 to len(assets)-1
     shaderKind=kinds[index]=="shader" or kinds[index]=="shaderNoMip"
     if shaderKind and (contains(entry.handles,index) or sameName(assets[index],oldName)) then
       if not contains(entry.handles,index) then entry.handles=entry.handles+[index] end if
       assets[index]=newName;changed=changed+1
     end if
-  end for
+  end for end if
   state.revision=state.revision+1
   return changed
 end function

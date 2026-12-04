@@ -127,6 +127,23 @@ struct ClientInputBridge
   /// When constructing this record, `runMatchWithLoading` supplies `state` for this member.
   matchState
 end struct
+/// Resources acquired while the match still shows its loading screen. A
+/// failed load must release its textures without closing a reused menu window.
+struct LoadingResources
+  state
+  session
+  attached
+  videoManager
+  qvmCatalog
+  hudCatalog
+  consoleBackgroundMedia
+  consoleMedia
+  worldCatalog
+  skyCatalog
+  fogCatalog
+  dlightCatalog
+  flareCatalog
+end struct
 /// Stores QVM preview app pipeline profile record, including `expansion`, `material`, `batch`.
 struct PipelineProfile
   /// When constructing this record, `runMatchWithLoading` supplies `0` for this member.
@@ -443,6 +460,12 @@ function uploadLightmaps(map)
   end for end if
   return count
 end function
+/// Release the fixed texture slots used by BSP lightmaps, including a partial upload.
+function releaseLightmaps(map)
+  count=map.counts[14];if count>WORLD_TEXTURE_FIRST_SLOT then count=WORLD_TEXTURE_FIRST_SLOT end if
+  if count>0 then for index=0 to count-1 window.releaseTexture(index) end for end if
+  return void
+end function
 /// Calls `mq3.renderer.playable_world_batch.attachFog`, `mq3.renderer.playable_world_batch.attachDynamicLights` from QVM preview app `attachWorldEffects`. The final path returns `batch`.
 /// @param batch Value used by `if fogCatalog!=void then attached=worldBatch.attachFog(batch,triangles,fogCatalog)`.
 /// @param triangles Value used by `if fogCatalog!=void then attached=worldBatch.attachFog(batch,triangles,fogCatalog)`.
@@ -563,15 +586,20 @@ end function
 function releaseCinematics()
   for handle=0 to cinematics.MAX_HANDLES-1 window.releaseTexture(CINEMATIC_TEXTURE_FIRST_SLOT+handle) end for;return void
 end function
+/// Release a successfully created match after a bootstrap step fails.
+function abortBootMatch(state,result)
+  match.shutdown(state)
+  return result
+end function
 /// Calls `mq3.engine.local_qvm_match.bootWithQvmsSettingsNamed`, `mq3.engine.local_qvm_match.connectLocal`, `mq3.vm.syscall_qagame_world.userCommand` and additional helpers from QVM preview app `bootFrameSettingsNamed`.
 /// @param archive Opened game archive supplying maps, models, textures or other assets.
 /// @param map map record passed to the QVM preview app helper calls.
 /// @param mapName Map name used to select the level and its associated assets.
 /// @param qvmRoot Directory containing the retail QVM bytecode files.
 /// @param settings Value used by `state=match.bootWithQvmsSettingsNamed(archive,map,mapName,1000,qvmRoot,settings)`.
-function bootFrameSettingsNamed(archive,map,mapName,qvmRoot,settings)
-  state=match.bootWithQvmsSettingsNamed(archive,map,mapName,1000,qvmRoot,settings);if state is error then return state end if
-  joined=match.connectLocal(state,0);if joined is error then return joined end if
+function bootFrameSettingsNamedRoot(archive,map,mapName,qvmRoot,settings,dataRoot)
+  state=match.bootWithQvmsSettingsNamedRoot(archive,map,mapName,1000,qvmRoot,settings,dataRoot);if state is error then return state end if
+  joined=match.connectLocal(state,0);if joined is error then return abortBootMatch(state,joined) end if
   started=false
   // Two ticks are sufficient to publish the first snapshot, initialize
   // cgame and draw one post-init frame.  The former eight-tick warmup merely
@@ -579,14 +607,19 @@ function bootFrameSettingsNamed(archive,map,mapName,qvmRoot,settings)
   for frame=1 to 2
     // Bootstrap snapshots must not move the player before any user input.
     serverTime=1000+frame*50;command=qworld.userCommand(serverTime,[0,0,0],0,2,0,0,0)
-    submitted=match.submitUsercmd(state,0,command);if submitted is error then return submitted end if
-    advanced=match.runServerFrame(state,serverTime);if advanced is error then return advanced end if
-    snapshot=match.snapshotProductive(state,0);if snapshot is error then return snapshot end if
-    if not started then client=match.bootCgame(state);if client is error then return client end if;started=true end if
-    state.context.soundCommands=[];drawn=match.drawCgameProductive(state,serverTime);if drawn is error then return drawn end if
-    if len(state.context.errors)>0 then return fail(state.context.errors[0]) end if
+    submitted=match.submitUsercmd(state,0,command);if submitted is error then return abortBootMatch(state,submitted) end if
+    advanced=match.runServerFrame(state,serverTime);if advanced is error then return abortBootMatch(state,advanced) end if
+    snapshot=match.snapshotProductive(state,0);if snapshot is error then return abortBootMatch(state,snapshot) end if
+    if not started then client=match.bootCgame(state);if client is error then return abortBootMatch(state,client) end if;started=true end if
+    state.context.soundCommands=[];drawn=match.drawCgameProductive(state,serverTime);if drawn is error then return abortBootMatch(state,drawn) end if
+    if len(state.context.errors)>0 then return abortBootMatch(state,fail(state.context.errors[0])) end if
   end for
   return state
+end function
+/// Retain the standalone boot API; desktop matches pass their writable root
+/// through bootFrameSettingsNamedRoot before the game VM starts.
+function bootFrameSettingsNamed(archive,map,mapName,qvmRoot,settings)
+  return bootFrameSettingsNamedRoot(archive,map,mapName,qvmRoot,settings,"")
 end function
 /// Adapts `mq3.client.qvm_preview_app.bootFrameSettingsNamed` to QVM preview app `bootFrameSettings`, returning its result for `archive, map, "q3dm1", qvmRoot, settings`.
 /// @param archive Opened game archive supplying maps, models, textures or other assets. Forwarded to `mq3.client.qvm_preview_app.bootFrameSettingsNamed`.
@@ -607,8 +640,12 @@ function bootFrame(archive,map,qvmRoot) return bootFrameSettings(archive,map,qvm
 /// @param qvmRoot Directory containing the retail QVM bytecode files.
 /// @param settings Value used by `if source==void then return bootFrameSettingsNamed(archive,map,mapName,qvmRoot,settings) end if`.
 /// @param source Record read through `source.protocol`, `source.demo`, `source.name`.
-function bootMatch(archive,map,mapName,qvmRoot,settings,source)
-  if source==void then return bootFrameSettingsNamed(archive,map,mapName,qvmRoot,settings) end if
+/// @param session Desktop session carrying the writable user-data root.
+function bootMatch(archive,map,mapName,qvmRoot,settings,source,session)
+  if source==void then
+    dataRoot="";if session!=void then dataRoot=session.dataRoot end if
+    return bootFrameSettingsNamedRoot(archive,map,mapName,qvmRoot,settings,dataRoot)
+  end if
   state=try(match.bootServerStream(archive,map,mapName,qvmRoot,settings,source.protocol,source.demo,source.name,1000))
   if state is error then return state end if
   drawn=try(match.drawCgameProductive(state,state.context.latestSnapshot.serverTime))
@@ -676,23 +713,37 @@ end function
 function runMatch(archive,map,mapName,qvmRoot,maxFrames,settings,session,source)
   if archive==void or map==void or maxFrames==0 or maxFrames< -1 then return fail("invalid launch input") end if
   serverName="localhost";if source!=void then serverName=source.name end if
-  screen=mapLoading.create(archive,mapName,serverName,source==void);if screen is error then window.shutdown();return screen end if
+  screen=mapLoading.create(archive,mapName,serverName,source==void);if screen is error then if session==void then window.shutdown() end if;return screen end if
   loaded=try(runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,session,source,screen))
   mapLoading.release(screen);return loaded
 end function
 
+/// Release a partially loaded match while preserving an inherited menu window.
+/// The desktop dispatcher will render its next menu in that same GL context.
+function abortLoadingMatch(resources,result)
+  state=resources.state
+  if resources.attached then desktopSession.capture(state,resources.session) end if
+  audioOutput.shutdown();qvmVideo.close(resources.videoManager);releaseCinematics()
+  consoleBackground.release(resources.consoleBackgroundMedia);baseMatchDisplay.release(resources.consoleMedia)
+  qvm2d.release(resources.hudCatalog);sceneBatch.release(resources.qvmCatalog)
+  worldBatch.releaseMaterials(resources.worldCatalog)
+  playableSky.release(resources.skyCatalog);playableFog.release(resources.fogCatalog)
+  dynamicLights.release(resources.dlightCatalog);flares.release(resources.flareCatalog)
+  releaseLightmaps(state.context.markMap)
+  if resources.session==void then window.shutdown() end if
+  match.shutdown(state)
+  return result
+end function
+
 /// Updates `session.action` during QVM preview app `stopLoading`.
 /// @param screen Value used by `mapLoading.release(screen)`.
-/// @param state Shared QVM preview app state passed to the helper calls in `stopLoading`.
-/// @param session Mutable QVM preview app record/storage; this routine assigns `session.action`.
+/// @param resources Partially loaded match resources and optional desktop session.
 /// @param result Value used by `if result is error then return result end if`.
-function stopLoading(screen,state,session,result)
+function stopLoading(screen,resources,result)
   mapLoading.release(screen)
-  if state!=void then match.shutdown(state) end if
-  if session==void then window.shutdown() end if
-  if result is error then return result end if
-  if session!=void then session.action="quit" end if
-  return 0
+  if result is error then return abortLoadingMatch(resources,result) end if
+  if resources.session!=void then resources.session.action="quit" end if
+  return abortLoadingMatch(resources,0)
 end function
 
 /// Preserve the live cvars and release match resources before returning a
@@ -720,6 +771,7 @@ function abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgro
   qvm2d.release(hudCatalog);sceneBatch.release(qvmCatalog);worldBatch.releaseMaterials(worldCatalog)
   playableSky.release(skyCatalog);playableFog.release(fogCatalog)
   dynamicLights.release(dlightCatalog);flares.release(flareCatalog)
+  releaseLightmaps(state.context.markMap)
   if session==void then window.shutdown() end if
   match.shutdown(state)
   return result
@@ -731,7 +783,7 @@ end function
 /// @param mapName Map name used to select the level and its associated assets.
 /// @param qvmRoot Directory containing the retail QVM bytecode files.
 /// @param maxFrames Value used by `interactiveInput=maxFrames<0`.
-/// @param settings Value used by `state=try(bootMatch(archive,map,mapName,qvmRoot,settings,source))`.
+/// @param settings Saved match settings forwarded to `bootMatch`.
 /// @param session Mutable QVM preview app record/storage; this routine assigns `session.videoWidth`, `session.videoHeight`, `session.action`, `session.videoRestart`.
 /// @param source Record read through `source.demo`, `source.transport.completed`, `source.scene.dlights`, `source.refdef.flags` and additional values.
 /// @param screen Record read through `screen.startedAt`, `screen.catalog`, `screen.scripts`, `screen.indexMillis`.
@@ -739,57 +791,62 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   startupAt=screen.startedAt
   // The menu's live fullscreen context can carry directly into the match.
   // Direct launches and changed video modes still open their configured mode.
-  state=try(bootMatch(archive,map,mapName,qvmRoot,settings,source));if state is error then return state end if
-  mode=void;if session!=void then mode=desktopVideo.reuseForMatch(state.context.cvars,session.videoWidth,session.videoHeight) end if
-  if mode==void then mode=desktopVideo.open(state.context.cvars) end if
+  state=try(bootMatch(archive,map,mapName,qvmRoot,settings,source,session));if state is error then return state end if
+  mode=void;if session!=void then mode=desktopVideo.reuseForMatch(state.context.cvars,session.videoWidth,session.videoHeight,session.videoFallback) end if
+  if mode==void then previousVideo=void;if session!=void then previousVideo=session.videoMode end if;mode=desktopVideo.open(state.context.cvars,previousVideo) end if
   if mode is error then window.shutdown();match.shutdown(state);return mode end if
-  if session!=void then session.videoWidth=mode.width;session.videoHeight=mode.height end if
-  qvmBootAt=window.milliseconds();loading=mapLoading.show(screen,"maps/"+mapName+".bsp",mode.width,mode.height,state.context.configstrings,true);if loading is error or not loading then return stopLoading(screen,state,session,loading) end if
+  resources=LoadingResources(state,session,false,void,void,void,void,void,void,void,void,void,void)
+  if session!=void then session.videoWidth=mode.width;session.videoHeight=mode.height;session.videoFallback=mode.fallback;session.videoMode=mode end if
+  qvmBootAt=window.milliseconds();loading=mapLoading.show(screen,"maps/"+mapName+".bsp",mode.width,mode.height,state.context.configstrings,true);if loading is error or not loading then return stopLoading(screen,resources,loading) end if
   if session==void then ensurePlayableBindings(state) end if
-  clientClock=cgameClock.create(state.context.now,state.context.snapshotNumber,state.context.latestSnapshot.serverTime);if clientClock is error then window.shutdown();match.shutdown(state);return clientClock end if
-  bootedUi=match.bootUi(state);if bootedUi is error then window.shutdown();match.shutdown(state);return bootedUi end if
-  if session!=void then attached=desktopSession.attach(state,session);if attached is error then window.shutdown();match.shutdown(state);return attached end if end if
-  videoManager=qvmVideo.create(state.context.cinematics,CINEMATIC_TEXTURE_FIRST_SLOT,cinematics.MAX_HANDLES);if videoManager is error then window.shutdown();match.shutdown(state);return videoManager end if
-  frameCache=sceneGeometry.createFrameCache(void,MD3_FRAME_CACHE_ENTRIES);if frameCache is error then window.shutdown();match.shutdown(state);return frameCache end if
+  clientClock=cgameClock.create(state.context.now,state.context.snapshotNumber,state.context.latestSnapshot.serverTime);if clientClock is error then return abortLoadingMatch(resources,clientClock) end if
+  bootedUi=match.bootUi(state);if bootedUi is error then return abortLoadingMatch(resources,bootedUi) end if
+  if session!=void then attached=desktopSession.attach(state,session);if attached is error then return abortLoadingMatch(resources,attached) end if;resources.attached=true end if
+  videoManager=qvmVideo.create(state.context.cinematics,CINEMATIC_TEXTURE_FIRST_SLOT,cinematics.MAX_HANDLES);if videoManager is error then return abortLoadingMatch(resources,videoManager) end if;resources.videoManager=videoManager
+  frameCache=sceneGeometry.createFrameCache(void,MD3_FRAME_CACHE_ENTRIES);if frameCache is error then return abortLoadingMatch(resources,frameCache) end if
   // BaseQ3 keeps impact marks alive and resubmits them every frame. Admit a
   // bounded number of new fragments per frame; gameplay and one-shot effects
   // remain synchronous. Share decisions across every view and portal.
-  cosmeticBudget=cosmeticPolyBudget.create(512,12);if cosmeticBudget is error then window.shutdown();match.shutdown(state);return cosmeticBudget end if
+  cosmeticBudget=cosmeticPolyBudget.create(512,12);if cosmeticBudget is error then return abortLoadingMatch(resources,cosmeticBudget) end if
   cosmeticPolyBudget.beginFrame(cosmeticBudget)
-  view=largestView(state.context.renderViews);if view==void then window.shutdown();match.shutdown(state);return fail("cgame submitted no render view") end if
-  uiBootAt=window.milliseconds();loading=mapLoading.show(screen,"graphics",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,state,session,loading) end if
+  view=largestView(state.context.renderViews);if view==void then return abortLoadingMatch(resources,fail("cgame submitted no render view")) end if
+  uiBootAt=window.milliseconds();loading=mapLoading.show(screen,"graphics",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,resources,loading) end if
   scripts=screen.scripts
-  scriptIndexAt=window.milliseconds();loading=mapLoading.show(screen,"game media",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,state,session,loading) end if
-  qvmCatalog=sceneMaterials.buildIndexed(archive,[],state.context.assets,state.context.assetKinds,QVM_TEXTURE_FIRST_SLOT,MAX_QVM_TEXTURE_SLOTS,state.context.shaderRemaps,scripts);if qvmCatalog is error then window.shutdown();match.shutdown(state);return qvmCatalog end if
+  scriptIndexAt=window.milliseconds();loading=mapLoading.show(screen,"game media",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,resources,loading) end if
+  qvmCatalog=sceneMaterials.buildIndexed(archive,[],state.context.assets,state.context.assetKinds,QVM_TEXTURE_FIRST_SLOT,MAX_QVM_TEXTURE_SLOTS,state.context.shaderRemaps,scripts);if qvmCatalog is error then return abortLoadingMatch(resources,qvmCatalog) end if;resources.qvmCatalog=qvmCatalog
   shadowVariable=cvar.get(state.context.cvars,"cg_shadows","1",cvar.ARCHIVE);lodScaleVariable=cvar.get(state.context.cvars,"r_lodscale","5",cvar.CHEAT);lodBiasVariable=cvar.get(state.context.cvars,"r_lodbias","0",cvar.ARCHIVE)
   finishVariable=cvar.get(state.context.cvars,"r_finish","0",cvar.ARCHIVE)
   vertexLightingVariable=cvar.get(state.context.cvars,"r_vertexLight","0",cvar.ARCHIVE);activeVertexLighting=vertexLightingVariable.integer!=0
-  preparedViews=prepareViews(state.context.renderViews,qvmCatalog,archive,state.context.modelAssets,state.context.assets,state.context.assetKinds,frameCache,state.context.lightGrid,videoManager,void,void,void,void,shadowVariable.integer,lodScaleVariable.value,lodBiasVariable.integer,mode,cosmeticBudget);if preparedViews is error then window.shutdown();match.shutdown(state);return preparedViews end if
-  hudCatalog=qvm2d.buildIndexed(archive,state.context.renderQueue.commands,state.context.assets,state.context.assetKinds,QVM_2D_TEXTURE_FIRST_SLOT,MAX_QVM_2D_TEXTURE_SLOTS,SOURCE_WIDTH,SOURCE_HEIGHT,mode.width,mode.height,state.context.shaderRemaps,scripts);if hudCatalog is error then window.shutdown();match.shutdown(state);return hudCatalog end if
-  consoleBackgroundMedia=consoleBackground.load(archive,CONSOLE_BACKGROUND_TEXTURE_SLOT);if consoleBackgroundMedia is error then window.shutdown();match.shutdown(state);return consoleBackgroundMedia end if
-  consoleMedia=baseMatchDisplay.load(archive,CONSOLE_FONT_TEXTURE_SLOT);if consoleMedia is error then window.shutdown();match.shutdown(state);return consoleMedia end if
-  boundVideo=qvmVideo.bindCatalog(videoManager,hudCatalog,state.context.now);if boundVideo is error then window.shutdown();match.shutdown(state);return boundVideo end if
-  sceneAt=window.milliseconds();loading=mapLoading.show(screen,"sounds",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,state,session,loading) end if
-  soundCatalog=qvmSoundAssets.load(archive,state.context.assets,state.context.assetKinds);if soundCatalog is error then window.shutdown();match.shutdown(state);return soundCatalog end if
-  audio=qvmPlayback.create(soundCatalog,22050,qvmSoundAssets.CHUNK_FRAMES);if audio is error then window.shutdown();match.shutdown(state);return audio end if
-  applied=qvmPlayback.apply(audio,state.context.soundCommands);if applied is error then window.shutdown();match.shutdown(state);return applied end if
-  soundAt=window.milliseconds();loading=mapLoading.show(screen,"maps/"+mapName+".bsp",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,state,session,loading) end if
-  worldCatalog=materials.loadIndexed(archive,map,QVM_TEXTURE_FIRST_SLOT-WORLD_TEXTURE_FIRST_SLOT-16,WORLD_TEXTURE_FIRST_SLOT,scripts[0],scripts[1]);if worldCatalog is error then window.shutdown();match.shutdown(state);return worldCatalog end if
+  preparedViews=prepareViews(state.context.renderViews,qvmCatalog,archive,state.context.modelAssets,state.context.assets,state.context.assetKinds,frameCache,state.context.lightGrid,videoManager,void,void,void,void,shadowVariable.integer,lodScaleVariable.value,lodBiasVariable.integer,mode,cosmeticBudget);if preparedViews is error then return abortLoadingMatch(resources,preparedViews) end if
+  hudCatalog=qvm2d.buildIndexed(archive,state.context.renderQueue.commands,state.context.assets,state.context.assetKinds,QVM_2D_TEXTURE_FIRST_SLOT,MAX_QVM_2D_TEXTURE_SLOTS,SOURCE_WIDTH,SOURCE_HEIGHT,mode.width,mode.height,state.context.shaderRemaps,scripts);if hudCatalog is error then return abortLoadingMatch(resources,hudCatalog) end if;resources.hudCatalog=hudCatalog
+  consoleBackgroundMedia=consoleBackground.load(archive,CONSOLE_BACKGROUND_TEXTURE_SLOT);if consoleBackgroundMedia is error then return abortLoadingMatch(resources,consoleBackgroundMedia) end if;resources.consoleBackgroundMedia=consoleBackgroundMedia
+  consoleMedia=baseMatchDisplay.load(archive,CONSOLE_FONT_TEXTURE_SLOT);if consoleMedia is error then return abortLoadingMatch(resources,consoleMedia) end if;resources.consoleMedia=consoleMedia
+  boundVideo=qvmVideo.bindCatalog(videoManager,hudCatalog,state.context.now);if boundVideo is error then return abortLoadingMatch(resources,boundVideo) end if
+  sceneAt=window.milliseconds();loading=mapLoading.show(screen,"sounds",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,resources,loading) end if
+  soundCatalog=qvmSoundAssets.load(archive,state.context.assets,state.context.assetKinds);if soundCatalog is error then return abortLoadingMatch(resources,soundCatalog) end if
+  audio=qvmPlayback.create(soundCatalog,22050,qvmSoundAssets.CHUNK_FRAMES);if audio is error then return abortLoadingMatch(resources,audio) end if
+  applied=qvmPlayback.apply(audio,state.context.soundCommands);if applied is error then return abortLoadingMatch(resources,applied) end if
+  soundAt=window.milliseconds();loading=mapLoading.show(screen,"maps/"+mapName+".bsp",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,resources,loading) end if
+  worldCatalog=materials.loadIndexed(archive,map,QVM_TEXTURE_FIRST_SLOT-WORLD_TEXTURE_FIRST_SLOT-16,WORLD_TEXTURE_FIRST_SLOT,scripts[0],scripts[1]);if worldCatalog is error then return abortLoadingMatch(resources,worldCatalog) end if;resources.worldCatalog=worldCatalog
   materials.seedImageCacheFromCatalog(qvmCatalog.imageCache,worldCatalog)
   sceneMaterials.warmRegisteredPlayerSkins(qvmCatalog,archive,state.context.assets,state.context.assetKinds)
   sceneMaterials.warmRegisteredEffectImages(qvmCatalog,archive,state.context.assets,state.context.assetKinds)
   sceneMaterials.warmServerModelImages(qvmCatalog,archive,state.context.assets,state.context.assetKinds,state.context.modelAssets,state.context.configstrings)
-  boundVideo=qvmVideo.bindCatalog(videoManager,worldCatalog,state.context.now);if boundVideo is error then window.shutdown();match.shutdown(state);return boundVideo end if
+  boundVideo=qvmVideo.bindCatalog(videoManager,worldCatalog,state.context.now);if boundVideo is error then return abortLoadingMatch(resources,boundVideo) end if
   nextWorldTextureSlot=WORLD_TEXTURE_FIRST_SLOT+worldCatalog.textureCount
   skyCatalog=void;availableWorldTextureSlots=QVM_TEXTURE_FIRST_SLOT-nextWorldTextureSlot
   if availableWorldTextureSlots>=playableSky.REQUIRED_TEXTURES then loadedSky=try(playableSky.loadMap(archive,map,scripts[0],nextWorldTextureSlot,availableWorldTextureSlots));if not (loadedSky is error) and loadedSky!=void then skyCatalog=loadedSky;nextWorldTextureSlot=skyCatalog.firstTextureSlot+skyCatalog.textureCount end if end if
+  resources.skyCatalog=skyCatalog
   fogCatalog=void
   if map.counts[12]>0 and nextWorldTextureSlot<QVM_TEXTURE_FIRST_SLOT then loadedFog=try(playableFog.load(map,scripts[0]));if not (loadedFog is error) then assignedFog=playableFog.assignTexture(loadedFog,nextWorldTextureSlot);if not (assignedFog is error) then fogCatalog=loadedFog;nextWorldTextureSlot=nextWorldTextureSlot+1 end if end if end if
+  resources.fogCatalog=fogCatalog
   dlightCatalog=void
   if nextWorldTextureSlot<QVM_TEXTURE_FIRST_SLOT then loadedDlights=try(dynamicLights.createCatalog(nextWorldTextureSlot));if not (loadedDlights is error) then dlightCatalog=loadedDlights;nextWorldTextureSlot=nextWorldTextureSlot+1 end if end if
+  resources.dlightCatalog=dlightCatalog
   flareCatalog=void;flareVariable=cvar.get(state.context.cvars,"r_flares","0",cvar.ARCHIVE)
   if nextWorldTextureSlot<QVM_TEXTURE_FIRST_SLOT then loadedFlares=try(flares.load(archive,map,scripts[0],nextWorldTextureSlot,flareVariable.integer!=0));if not (loadedFlares is error) then flareCatalog=loadedFlares;if flareCatalog.image!=void then nextWorldTextureSlot=nextWorldTextureSlot+1 end if end if end if
-  worldConfig=worldSelection.defaults(mode.width,mode.height);if worldConfig is error then window.shutdown();match.shutdown(state);return worldConfig end if
+  resources.flareCatalog=flareCatalog
+  worldConfig=worldSelection.defaults(mode.width,mode.height);if worldConfig is error then return abortLoadingMatch(resources,worldConfig) end if
   subdivisionsVariable=cvar.get(state.context.cvars,"r_subdivisions","4",cvar.ARCHIVE)
   patchError=subdivisionsVariable.value;if patchError<1.0 then patchError=1.0 end if;if patchError>64.0 then patchError=64.0 end if
   patchError=numeric.f32(patchError)
@@ -797,41 +854,43 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   lodCurveError=cvar.get(state.context.cvars,"r_lodCurveError","250",cvar.ARCHIVE|cvar.CHEAT)
   worldConfig.lodCurveError=lodCurveError.value
   worldSelection.setView(worldConfig,view.refdef)
-  worldCache=worldSelection.buildCacheForPatches(map,worldConfig.patchError,true);if worldCache is error then window.shutdown();match.shutdown(state);return worldCache end if
+  worldCache=worldSelection.buildCacheForPatches(map,worldConfig.patchError,true);if worldCache is error then return abortLoadingMatch(resources,worldCache) end if
   // Visible world surfaces are occluders, not an expendable performance
   // budget. Keep every selected surface even on maps larger than q3dm1.
   worldConfig.triangleBudget=worldCache.totalTriangleCount
-  configured=worldSelection.setIndexedCulling(worldCache,scripts[0]);if configured is error then window.shutdown();match.shutdown(state);return configured end if
-  selected=worldSelection.prepareCached(worldCache,selectionCamera(view),worldConfig);if selected is error then window.shutdown();match.shutdown(state);return selected end if
+  configured=worldSelection.setIndexedCulling(worldCache,scripts[0]);if configured is error then return abortLoadingMatch(resources,configured) end if
+  selected=worldSelection.prepareCached(worldCache,selectionCamera(view),worldConfig);if selected is error then return abortLoadingMatch(resources,selected) end if
   skyFlags=array(map.counts[1],false);dlightReceiveFlags=array(map.counts[1],false)
-  for textureIndex=0 to map.counts[1]-1
-    mapShader=materials.shaderName(map,textureIndex);if mapShader is error then window.shutdown();match.shutdown(state);return mapShader end if
-    surfaceFlags=materials.shaderSurfaceFlags(map,textureIndex);if surfaceFlags is error then window.shutdown();match.shutdown(state);return surfaceFlags end if
-    contentFlags=materials.shaderContentFlags(map,textureIndex);if contentFlags is error then window.shutdown();match.shutdown(state);return contentFlags end if
-    // Fog brushes define a volume, not opaque world geometry. Their visible
-    // BSP boundary must be skipped while ordinary faces inside still receive
-    // the fog overlay.
-    skyFlags[textureIndex]=playableSky.isSkyShaderIndexed(scripts[0],mapShader) or (contentFlags&64)!=0
-    dlightReceiveFlags[textureIndex]=not skyFlags[textureIndex] and (surfaceFlags&0x20000)==0
-  end for
+  if map.counts[1]>0 then
+    for textureIndex=0 to map.counts[1]-1
+      mapShader=materials.shaderName(map,textureIndex);if mapShader is error then return abortLoadingMatch(resources,mapShader) end if
+      surfaceFlags=materials.shaderSurfaceFlags(map,textureIndex);if surfaceFlags is error then return abortLoadingMatch(resources,surfaceFlags) end if
+      contentFlags=materials.shaderContentFlags(map,textureIndex);if contentFlags is error then return abortLoadingMatch(resources,contentFlags) end if
+      // Fog brushes define a volume, not opaque world geometry. Their visible
+      // BSP boundary must be skipped while ordinary faces inside still receive
+      // the fog overlay.
+      skyFlags[textureIndex]=playableSky.isSkyShaderIndexed(scripts[0],mapShader) or (contentFlags&64)!=0
+      dlightReceiveFlags[textureIndex]=not skyFlags[textureIndex] and (surfaceFlags&0x20000)==0
+    end for
+  end if
   for each material in worldCatalog.materials if material.textureIndex>=0 and material.textureIndex<len(dlightReceiveFlags) and material.sort>3.0 then dlightReceiveFlags[material.textureIndex]=false end if end for
-  retainedWorldCache=retainedWorld.createWithLighting(worldCache,worldCatalog,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,activeVertexLighting);if retainedWorldCache is error then window.shutdown();match.shutdown(state);return retainedWorldCache end if
-  worldPrepared=retainedWorld.select(retainedWorldCache,selected);if worldPrepared is error then window.shutdown();match.shutdown(state);return worldPrepared end if;selectedFaces=selected.selection.faceIndexes
+  retainedWorldCache=retainedWorld.createWithLighting(worldCache,worldCatalog,skyFlags,fogCatalog,dlightCatalog,dlightReceiveFlags,activeVertexLighting);if retainedWorldCache is error then return abortLoadingMatch(resources,retainedWorldCache) end if
+  worldPrepared=retainedWorld.select(retainedWorldCache,selected);if worldPrepared is error then return abortLoadingMatch(resources,worldPrepared) end if;selectedFaces=selected.selection.faceIndexes
   loadClient=0;if source!=void then loadClient=state.context.serverStream.protocol.gamestateState.clientNum end if
   mapLoading.collectIcons(screen,state.context.configstrings,state.context.assets,state.context.assetKinds,loadClient)
-  worldAt=window.milliseconds();loading=mapLoading.show(screen,"clients",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,state,session,loading) end if
+  worldAt=window.milliseconds();loading=mapLoading.show(screen,"clients",mode.width,mode.height,state.context.configstrings,false);if loading is error or not loading then return stopLoading(screen,resources,loading) end if
   mapLoading.release(screen)
-  keys=inputLatch.create(256);if keys is error then window.shutdown();match.shutdown(state);return keys end if;nativeInput=NativeInput([0,0],keys);ui=localQvmUi.attach(state,nativeInput,nativeKeyDown,nativeMouseDelta);if ui is error then window.shutdown();match.shutdown(state);return ui end if
-  uploaded=worldBatch.uploadMaterials(worldCatalog);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if
-  uploaded=sceneBatch.upload(qvmCatalog);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if
-  uploaded=qvm2d.upload(hudCatalog);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if
-  uploaded=consoleBackground.upload(consoleBackgroundMedia);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if
-  uploaded=baseMatchDisplay.upload(consoleMedia);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if
-  if skyCatalog!=void then uploaded=playableSky.upload(skyCatalog);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if end if
-  if fogCatalog!=void then uploaded=playableFog.upload(fogCatalog);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if end if
-  if dlightCatalog!=void then uploaded=dynamicLights.upload(dlightCatalog);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if end if
-  if flareCatalog!=void then uploaded=flares.upload(flareCatalog);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if end if
-  uploaded=uploadLightmaps(map);if uploaded is error then window.shutdown();match.shutdown(state);return uploaded end if
+  keys=inputLatch.create(256);if keys is error then return abortLoadingMatch(resources,keys) end if;nativeInput=NativeInput([0,0],keys);ui=localQvmUi.attach(state,nativeInput,nativeKeyDown,nativeMouseDelta);if ui is error then return abortLoadingMatch(resources,ui) end if
+  uploaded=worldBatch.uploadMaterials(worldCatalog);if uploaded is error then return abortLoadingMatch(resources,uploaded) end if
+  uploaded=sceneBatch.upload(qvmCatalog);if uploaded is error then return abortLoadingMatch(resources,uploaded) end if
+  uploaded=qvm2d.upload(hudCatalog);if uploaded is error then return abortLoadingMatch(resources,uploaded) end if
+  uploaded=consoleBackground.upload(consoleBackgroundMedia);if uploaded is error then return abortLoadingMatch(resources,uploaded) end if
+  uploaded=baseMatchDisplay.upload(consoleMedia);if uploaded is error then return abortLoadingMatch(resources,uploaded) end if
+  if skyCatalog!=void then uploaded=playableSky.upload(skyCatalog);if uploaded is error then return abortLoadingMatch(resources,uploaded) end if end if
+  if fogCatalog!=void then uploaded=playableFog.upload(fogCatalog);if uploaded is error then return abortLoadingMatch(resources,uploaded) end if end if
+  if dlightCatalog!=void then uploaded=dynamicLights.upload(dlightCatalog);if uploaded is error then return abortLoadingMatch(resources,uploaded) end if end if
+  if flareCatalog!=void then uploaded=flares.upload(flareCatalog);if uploaded is error then return abortLoadingMatch(resources,uploaded) end if end if
+  uploaded=uploadLightmaps(map);if uploaded is error then return abortLoadingMatch(resources,uploaded) end if
   audioStarted=try(audioOutput.init(22050));if audioStarted is error then print "Warning: audio output unavailable; continuing without sound." end if
   readyAt=window.milliseconds();print "QVM startup profile: boot="+str(qvmBootAt-startupAt-screen.indexMillis)+"ms ui="+str(uiBootAt-qvmBootAt)+"ms shaders="+str(screen.indexMillis+scriptIndexAt-uiBootAt)+"ms scene="+str(sceneAt-scriptIndexAt)+"ms sounds="+str(soundAt-sceneAt)+"ms world="+str(worldAt-soundAt)+"ms upload="+str(readyAt-worldAt)+"ms total="+str(readyAt-startupAt)+"ms"
   print "QVM retained world: enabled="+str(retainedWorldCache.enabled)+" staticPrimes="+str(retainedWorldCache.staticPrimes)+" (worldRebuild timing includes selected effects)"
@@ -841,7 +900,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   // Discard key/mouse messages accumulated while the QVMs and retail assets
   // were loading.  Rebasing those old native timestamps onto the game clock
   // made them negative after a slow cold start and crashed the input bridge.
-  window.inputClear();discardedEvents=window.inputEvents(256);if discardedEvents is error then audioOutput.shutdown();window.shutdown();match.shutdown(state);return discardedEvents end if
+  window.inputClear();discardedEvents=window.inputEvents(256);if discardedEvents is error then return abortLoadingMatch(resources,discardedEvents) end if
   state.context.console=[];quitRequested=false;uploadedSceneSlot=qvmCatalog.nextTextureSlot;uploadedHudTextures=len(hudCatalog.textures);soundAssetCount=len(state.context.assets);simulationMs=0;gameMs=0;cgameMs=0;uiMs=0;geometryMs=0;batchMs=0;renderMs=0;draw3dMs=0;worldDrawMs=0;sceneDrawMs=0;workerWaitMs=0;overlayMs=0;audioMs=0;totalMs=0;pipelineProfile=PipelineProfile(0,0,0);simulationTicks=0;simulationTime=state.context.now;simulationStart=simulationTime;realStart=window.milliseconds()
   previousWall=realStart;hostTime=simulationStart;wasPaused=false;lastSave=realStart
   demoPlaying=source!=void and source.demo
@@ -849,7 +908,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   streamFailure=void
   pauseRequest=cvar.get(state.context.cvars,"cl_paused","0",0)
   if source!=void then simulationStart=realStart;hostTime=simulationStart end if
-  frameState=frameInput.create(state.context.latestSnapshot.playerState.viewangles,state.context.latestSnapshot.playerState.delta_angles,simulationStart,state.context.latestSnapshot.serverTime);if frameState is error then window.shutdown();match.shutdown(state);return frameState end if
+  frameState=frameInput.create(state.context.latestSnapshot.playerState.viewangles,state.context.latestSnapshot.playerState.delta_angles,simulationStart,state.context.latestSnapshot.serverTime);if frameState is error then return abortLoadingMatch(resources,frameState) end if
   frameInput.bindConfig(frameState,state.context.cvars)
   initialPlan=frameInput.prepare(frameState,simulationStart,state.context.commandNumber,clientClock.state.connectionState,true,false,false);inputBridge=ClientInputBridge(frameState,initialPlan,ui,state);match.attachInputClear(state,inputBridge,clearClientInput)
   // The BSP, world catalog and static effect layout are fixed for this match.
@@ -857,7 +916,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   portalCache=portalPass.worldBatchCache()
   worldSelectMs=0;worldRebuildMs=0;worldEffectsMs=0;portalPrepareMs=0;worldRebuildCount=0
   frameHistogram=frameTiming.histogram();maximumFrameMs=0;interactiveInput=maxFrames<0
-  serverWorker=void;if source==void then serverWorker=localServerWorker.create();if serverWorker is error then window.shutdown();match.shutdown(state);return serverWorker end if end if
+  serverWorker=void;if source==void then serverWorker=localServerWorker.create();if serverWorker is error then return abortLoadingMatch(resources,serverWorker) end if end if
   defer localServerWorker.close(serverWorker)
   pendingGameSounds=[]
   while not window.shouldClose() and not quitRequested and (maxFrames<0 or frames<maxFrames)
@@ -894,10 +953,13 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
     toggleFullscreen=window.takeVideoRestart()
     if toggleFullscreen or (session!=void and session.videoRestart) then
       if session!=void then session.videoRestart=false end if
-      changedMode=try(desktopVideo.apply(state.context.cvars,toggleFullscreen))
+      changedMode=try(desktopVideo.apply(state.context.cvars,toggleFullscreen,mode))
       if changedMode is error then
         return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,changedMode)
       else
+        // The GL context already changed. Preserve its dimensions and actual
+        // fallback state even if a subsequent texture reupload aborts this match.
+        if session!=void then session.videoWidth=changedMode.width;session.videoHeight=changedMode.height;session.videoFallback=changedMode.fallback;session.videoMode=changedMode end if
         // apply creates a new GL context; every static texture slot must be
         // restored even if the picmip value did not change.
         uploaded=worldBatch.uploadMaterials(worldCatalog);if uploaded is error then return abortActiveMatch(state,session,serverWorker,videoManager,consoleBackgroundMedia,consoleMedia,hudCatalog,qvmCatalog,worldCatalog,skyCatalog,fogCatalog,dlightCatalog,flareCatalog,uploaded) end if
@@ -930,7 +992,6 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
           selectedFaces=selected.selection.faceIndexes
           print "QVM graphics rebuild: subdivisions="+str(patchError)+" vertexLighting="+str(activeVertexLighting)
         end if
-        if session!=void then session.videoWidth=mode.width;session.videoHeight=mode.height end if
       end if
     end if
     if session!=void and frameTiming.elapsed(lastSave,startedAt)>=1000 then desktopSession.save(state,session);lastSave=startedAt end if
@@ -1089,7 +1150,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   loopElapsedMs=frameTiming.elapsed(realStart,window.milliseconds())
   print "QVM retained world selections="+str(retainedWorldCache.selections)+" fallbacks="+str(retainedWorldCache.fallbacks)
   saved=void;if session!=void then saved=desktopSession.capture(state,session) end if
-  audioOutput.shutdown();qvmVideo.close(videoManager);releaseCinematics();consoleBackground.release(consoleBackgroundMedia);baseMatchDisplay.release(consoleMedia);qvm2d.release(hudCatalog);sceneBatch.release(qvmCatalog);worldBatch.releaseMaterials(worldCatalog);playableSky.release(skyCatalog);playableFog.release(fogCatalog);dynamicLights.release(dlightCatalog);flares.release(flareCatalog);if session==void then window.shutdown() end if;match.shutdown(state)
+  audioOutput.shutdown();qvmVideo.close(videoManager);releaseCinematics();consoleBackground.release(consoleBackgroundMedia);baseMatchDisplay.release(consoleMedia);qvm2d.release(hudCatalog);sceneBatch.release(qvmCatalog);worldBatch.releaseMaterials(worldCatalog);playableSky.release(skyCatalog);playableFog.release(fogCatalog);dynamicLights.release(dlightCatalog);flares.release(flareCatalog);releaseLightmaps(map);if session==void then window.shutdown() end if;match.shutdown(state)
   if streamFailure is error then return streamFailure end if
   if saved is error then return saved end if
   modelCount=0;triangleCount=0;for each preparedView in preparedViews modelCount=modelCount+preparedView.geometry.modelEntities;triangleCount=triangleCount+len(preparedView.geometry.triangles) end for

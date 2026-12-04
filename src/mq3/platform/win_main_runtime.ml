@@ -307,6 +307,7 @@ function Sys_DefaultBasePath() return Sys_Cwd() end function
 /// @param data Argument 1 supplied to `slice`.
 /// @param size Input used by `for index=0 to size-1`.
 function decodeFileList(data,size)
+  if size<=0 then return [] end if
   result=[];start=0
   for index=0 to size-1
     if data[index]==0 then if index>start then result=result+[decode(slice(data,start,index-start))] end if;start=index+1 end if

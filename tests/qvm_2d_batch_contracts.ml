@@ -2,6 +2,7 @@ import mq3.renderer.qvm_2d_batch as qvm2d
 import mq3.renderer.command_queue as commands
 import mq3.renderer.playable_materials as materials
 import mq3.renderer.shader_parser as shaderParser
+import mq3.renderer.shader_index as shaderIndex
 import mq3.renderer.shader_remap as shaderRemap
 import mq3.compat.numeric as numeric
 import mq3.format.pk3 as pk3
@@ -46,6 +47,8 @@ function main(args)
   timed=qvm2d.directStage("gfx/a.tga",white,7);timed.imageNames=["gfx/a.tga","gfx/b.tga"];timed.images=[white,white];timed.slots=[7,8];timed.animationSpeed=2.0;timed.uvMods=[materials.UvMod("scroll",0.5,0.0,0.0,0.0,0.0,0.0,shaderParser.blankWave())]
   count=count+require(not qvm2d.dynamicStage(stage) and qvm2d.dynamicStage(timed),"2D pass cache distinguishes static and animated stages")
   remaps=shaderRemap.create();shaderRemap.apply(remaps,assets,kinds,"gfx/a","gfx/a","0.25")
+  emptyRemaps=shaderRemap.create();emptyChanged=shaderRemap.apply(emptyRemaps,[],[],"gfx/old","gfx/new","0.5")
+  count=count+require(emptyChanged==0 and emptyRemaps.revision==1 and shaderRemap.resolve(emptyRemaps,"gfx/old")=="gfx/new","remap records an empty shader registry without indexing it")
   cachedMaterial=qvm2d.Material(1,"gfx/a",[timed],false,0.0,0.75);cachedTexture=qvm2d.Texture("gfx/a.tga",white,7,false)
   catalog=qvm2d.Catalog([cachedMaterial],[cachedTexture],[],void,void,0,0,0,0,0,8,9,remaps,void,0,0,640.0,480.0,640.0,480.0)
   live=commands.create(void,void);commands.setColor(live,[1.0,0.0,0.0,0.5]);commands.stretchPic(live,20.0,30.0,40.0,50.0,0.0,0.0,1.0,1.0,1)
@@ -62,6 +65,12 @@ function main(args)
   unknown=commands.create(void,void);commands.stretchPic(unknown,0,0,1,1,0,0,1,1,3);qvm2d.refresh(catalog,unknown.commands,assets,kinds,640,480,640,480)
   count=count+require(catalog.sourceQuads==1 and catalog.resolvedQuads==0 and catalog.unresolvedQuads==1 and len(catalog.runs)==0,"refresh reports uncached shaders without decoding")
   archive=pk3.open(args[0]);if archive is error then return archive end if;remappedAssets=["gfx/old"];remappedKinds=["shader"];runtimeRemaps=shaderRemap.create();remappedQueue=commands.create(void,void);commands.stretchPic(remappedQueue,0,0,32,32,0,0,1,1,1)
+  lightmapIndex=shaderIndex.build("gfx/lightmapOnly {\n {\n map $lightmap\n }\n}\n");if lightmapIndex is error then return lightmapIndex end if
+  lightmapQuad=qvm2d.Quad(1,"gfx/lightmapOnly",first.positions,first.texCoords,first.color,first.commandIndex)
+  lightmapLoaded=qvm2d.loadMaterial(archive,lightmapIndex,lightmapQuad,30,31)
+  count=count+require(lightmapLoaded!=void and len(lightmapLoaded[0].stages)==1 and lightmapLoaded[0].stages[0].slots==[30],"2D lightmap-only shader falls back to a drawable image stage")
+  lightmapTextures=qvm2d.addStageTextures([],lightmapLoaded[0].stages,false);lightmapRun=qvm2d.createRun(0,1,lightmapLoaded[0],[lightmapQuad])
+  count=count+require(len(lightmapTextures)==1 and len(lightmapRun.passes)==1 and lightmapRun.passes[0].batch.count==2,"2D lightmap fallback builds texture and screen quad")
   remappedCatalog=qvm2d.build(archive,remappedQueue.commands,remappedAssets,remappedKinds,20,10,640,480,640,480,runtimeRemaps);count=count+require(len(remappedCatalog.materials)==1 and len(remappedCatalog.textures)==1,"2D fixture starts with its original decoded shader")
   shaderRemap.apply(runtimeRemaps,remappedAssets,remappedKinds,"gfx/old","gfx/new","0.5");qvm2d.refresh(remappedCatalog,remappedQueue.commands,remappedAssets,remappedKinds,640,480,640,480);remappedMaterial=remappedCatalog.materials[0];remappedPass=remappedCatalog.runs[0].passes[0];qvm2d.updatePass(remappedPass,2000.0)
   count=count+require(remappedMaterial.shaderName=="gfx/new" and remappedMaterial.timeOffset==0.5 and remappedMaterial.clampTime==0.75 and len(remappedCatalog.textures)==3 and numeric.readI32(remappedPass.batch.data,0)==22,"runtime 2D remap decodes replacement stages and applies offset/clamp time")
