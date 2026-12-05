@@ -184,8 +184,8 @@ const R_CURRENTANGLES=500
 /// Byte offset of the owner entity number field in the QVM shared-entity record.
 const R_OWNERNUM=512
 
-/// FileCursor record for engine.local_qvm_match. Writable data stays private
-/// until close so an interrupted QVM write cannot truncate a saved score.
+/// FileCursor record for engine.local_qvm_match. Score/config data stays
+/// private until close; log appends publish each write without a copy.
 struct FileCursor
   /// Buffered contents of the file opened through the VM filesystem traps.
   data
@@ -734,16 +734,17 @@ function desktopFilePath(root,name)
   end for
   return fs.joinPath(root,relative)
 end function
-/// Open a VM file. Writable handles stage their data until close; append-sync
-/// additionally publishes each completed write. The native user-file boundary
-/// validates names and creates missing parent directories on publication.
+/// Open a VM file. Score/config writes stage data until close. Both append
+/// modes publish log writes incrementally, with a forced flush only for
+/// FS_APPEND_SYNC. The native user-file boundary validates names and creates
+/// missing parent directories on publication.
 ///
 /// Direct state writes: `context.files`, `context.nextFile`.
 /// @param context Record exposing `archive`, `serverStream`, `uiLanCacheHost`, `files`, `nextFile`. Updated in place: `files`, `nextFile`.
 /// @param name Name passed as `name` to `mq3.format.pk3.read`.
 /// @param mode Mode used in `(mode < 1)` and `(mode > 3)`.
 function openFile(context,name,mode)
-  data=bytes(0,0);writePath="";root="";dirty=false;directSync=false;previousSize=0
+  data=bytes(0,0);writePath="";root="";dirty=false;directLog=false;previousSize=0
   if mode==0 then
     data=try(pk3.read(context.archive,name))
     if data is error then
@@ -776,13 +777,16 @@ function openFile(context,name,mode)
         end if
       end for
     end if
-    directSync=mode==3 and strings.endsWith(lower,".log")
+    directLog=(mode==2 or mode==3) and strings.endsWith(lower,".log")
     if mode==1 then dirty=true
     else
-      if directSync then
-        // The game log is append-only. A synchronous writer must not recopy
-        // its entire history for every line; zero bytes still create a log.
-        if not userFiles.appendSync(root,name,bytes(0,0)) then return common.OpenResult(0,-1) end if
+      if directLog then
+        // Opening an append handle creates an absent log. Neither append mode
+        // needs to load its history into the QVM host.
+        opened=false
+        if mode==3 then opened=userFiles.appendSync(root,name,bytes(0,0))
+        else opened=userFiles.append(root,name,bytes(0,0)) end if
+        if not opened then return common.OpenResult(0,-1) end if
         if previousSize==-2 then previousSize=0 end if
       else
         old=try(userFiles.readUser(store,name));if old is error then return common.OpenResult(0,-1) end if
@@ -797,7 +801,7 @@ function openFile(context,name,mode)
     expanded=array(capacity,void);if len(context.files)>0 then copyArray(expanded,0,context.files,0,len(context.files)) end if;context.files=expanded
   end if
   if handle>=context.nextFile then context.nextFile=handle+1 end if
-  size=len(data);if directSync then size=previousSize end if
+  size=len(data);if directLog then size=previousSize end if
   position=0;if mode==2 or mode==3 then position=size end if
   context.files[handle]=FileCursor(data,position,size,writePath,root,name,mode,dirty,false)
   length=len(data);if mode!=0 then length=0 end if
@@ -813,17 +817,21 @@ function readFile(context,handle,count)
   available=cursor.size-cursor.offset;if available<=0 then return bytes(0,0) end if;if count>available then count=available end if
   result=slice(cursor.data,cursor.offset,count);cursor.offset=cursor.offset+count;return result
 end function
-/// Stage a bounded VM file write; failed writes prevent publishing a partial
-/// replacement when the handle is closed.
+/// Write bounded log appends directly and stage other VM file writes. Failed
+/// writes prevent publishing a partial replacement when the handle is closed.
 /// @param context Record exposing `files`.
 /// @param handle Zero-based index into `context.files`.
-/// @param data Data used in `len(data)` and `fs.appendAllBytes(path, data)`.
+/// @param data Bytes to append directly to a log or stage for atomic replacement.
 function writeFile(context,handle,data)
   if handle<=0 or handle>=len(context.files) or context.files[handle]==void then return 0 end if
   cursor=context.files[handle]
   if cursor.writePath=="" or cursor.failed or len(data)==0 then return 0 end if
-  if cursor.mode==3 and strings.endsWith(strings.toLowerAscii(cursor.name),".log") then
-    if cursor.size>MAX_QVM_WRITE_BYTES or len(data)>MAX_QVM_WRITE_BYTES-cursor.size or not userFiles.appendSync(cursor.root,cursor.name,data) then cursor.failed=true;return 0 end if
+  if (cursor.mode==2 or cursor.mode==3) and strings.endsWith(strings.toLowerAscii(cursor.name),".log") then
+    if cursor.size>MAX_QVM_WRITE_BYTES or len(data)>MAX_QVM_WRITE_BYTES-cursor.size then cursor.failed=true;return 0 end if
+    saved=false
+    if cursor.mode==3 then saved=userFiles.appendSync(cursor.root,cursor.name,data)
+    else saved=userFiles.append(cursor.root,cursor.name,data) end if
+    if not saved then cursor.failed=true;return 0 end if
     cursor.size=cursor.size+len(data);cursor.offset=cursor.size;return len(data)
   end if
   position=cursor.offset;if cursor.mode==2 or cursor.mode==3 then position=cursor.size end if
@@ -1960,7 +1968,11 @@ function bootConfiguredNamedModeSettingsRoot(archive,map,now,qvmRoot,botsEnabled
   initialized=gameVm.initialize(game,settleStart,maxClients);if initialized is error then return initialized end if
   for warmup=0 to 2
     context.now=settleStart+warmup*100
-    settled=gameVm.runFrame(game,context.now);if settled is error then return settled end if
+    settled=try(gameVm.runFrame(game,context.now))
+    if settled is error then
+      ignored=try(gameVm.shutdown(game))
+      return settled
+    end if
   end for
   context.now=now
   // Local matches do not call SV_SpawnServer; publish its server-info

@@ -135,11 +135,12 @@ API int mq3_user_preflight_write(const unsigned char *root,int rootLength,const 
     }
     return 0;
 }
-/* FS_APPEND_SYNC is used for the game log. Keep its file handle short-lived,
- * serialize each append with other writers, and flush only the new bytes.
+/* Keep game-log handles short-lived and serialize each bounded append with
+ * other writers. FS_APPEND publishes each write to the OS without forcing a
+ * disk flush; FS_APPEND_SYNC also flushes the new bytes before returning.
  * Score/config replacements still use mq3_user_write_atomic below. */
-API int mq3_user_append_sync(const unsigned char *root,int rootLength,const unsigned char *name,int nameLength,
-                             const unsigned char *data,int length) {
+static int user_append(const unsigned char *root,int rootLength,const unsigned char *name,int nameLength,
+                       const unsigned char *data,int length,int sync) {
     wchar_t path[32768];
     HANDLE file;
     LARGE_INTEGER zero, original;
@@ -148,22 +149,30 @@ API int mq3_user_append_sync(const unsigned char *root,int rootLength,const unsi
     if (length<0 || length>64*1024*1024 || (length && !data) ||
         !user_path(root,rootLength,name,nameLength,path,1)) return 0;
     file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,OPEN_ALWAYS,
-                     FILE_ATTRIBUTE_NORMAL|FILE_FLAG_WRITE_THROUGH,NULL);
+                     FILE_ATTRIBUTE_NORMAL|(sync ? FILE_FLAG_WRITE_THROUGH : 0),NULL);
     if (file==INVALID_HANDLE_VALUE) return 0;
     zero.QuadPart=0;
     if (!SetFilePointerEx(file,zero,&original,FILE_END) ||
         original.QuadPart>64*1024*1024-length) { CloseHandle(file); return 0; }
     ok=(!length || (WriteFile(file,data,(DWORD)length,&written,NULL) && written==(DWORD)length)) &&
-       FlushFileBuffers(file);
+       (!sync || FlushFileBuffers(file));
     if (!ok) {
         /* A failed short write must not leave a partial log line behind when
          * the underlying volume still accepts a size rollback. */
         if (SetFilePointerEx(file,original,NULL,FILE_BEGIN)) {
-            if (SetEndOfFile(file)) (void)FlushFileBuffers(file);
+            if (SetEndOfFile(file) && sync) (void)FlushFileBuffers(file);
         }
     }
     if (!CloseHandle(file)) ok=0;
     return ok;
+}
+API int mq3_user_append(const unsigned char *root,int rootLength,const unsigned char *name,int nameLength,
+                        const unsigned char *data,int length) {
+    return user_append(root,rootLength,name,nameLength,data,length,0);
+}
+API int mq3_user_append_sync(const unsigned char *root,int rootLength,const unsigned char *name,int nameLength,
+                             const unsigned char *data,int length) {
+    return user_append(root,rootLength,name,nameLength,data,length,1);
 }
 API int mq3_user_write_atomic(const unsigned char *root,int rootLength,const unsigned char *name,int nameLength,const unsigned char *data,int length) {
     wchar_t path[32768], temporary[32768]; HANDLE file=INVALID_HANDLE_VALUE;

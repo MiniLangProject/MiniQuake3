@@ -22,10 +22,14 @@ function main(args)
     opened=match.openFile(state,"games/q3dm1_0.game",1)
     checked=require(opened.handle>0 and match.writeFile(state,opened.handle,bytes("partial"))==7,"stage partial score");if checked is error then return checked end if
     checked=require(decode(stored(root,"games/q3dm1_0.game"))=="old","open write leaves old score intact");if checked is error then return checked end if
+    log=match.openFile(state,"logs/interrupted.log",2)
+    checked=require(log.handle>0 and match.writeFile(state,log.handle,bytes("survived\n"))==9,"append log before interruption");if checked is error then return checked end if
+    checked=require(len(state.files[log.handle].data)==0,"normal log append has no history buffer");if checked is error then return checked end if
     print("PASS: staged score remains private");return 0
   end if
   if phase=="reopen" then
     checked=require(decode(stored(root,"games/q3dm1_0.game"))=="old","crashed writer preserved old score");if checked is error then return checked end if
+    checked=require(decode(stored(root,"logs/interrupted.log"))=="survived\n","unclosed normal log append survived process exit");if checked is error then return checked end if
     print("PASS: unclosed write preserved score across processes");return 0
   end if
   if phase!="complete" then return error(7795,"unknown phase") end if
@@ -63,6 +67,30 @@ function main(args)
   checked=require(sync.handle>0 and match.writeFile(state,sync.handle,bytes("!"))==1,"synchronous append");if checked is error then return checked end if
   checked=require(decode(stored(root,"games/q3dm1_0.game"))=="newscore+ab!","sync append publishes immediately");if checked is error then return checked end if
   match.closeFile(state,sync.handle)
+  log=match.openFile(state,"logs/buffered.log",2)
+  checked=require(log.handle>0 and state.files[log.handle].size==0 and len(state.files[log.handle].data)==0,"open new normal log without buffer");if checked is error then return checked end if
+  checked=require(decode(stored(root,"logs/buffered.log"))=="","normal append creates empty log");if checked is error then return checked end if
+  checked=require(match.writeFile(state,log.handle,bytes("first\n"))==6,"first normal log append");if checked is error then return checked end if
+  checked=require(decode(stored(root,"logs/buffered.log"))=="first\n","normal log line visible before close");if checked is error then return checked end if
+  checked=require(match.qagameSeek(state,log.handle,0,2)==0,"seek start on normal log append");if checked is error then return checked end if
+  checked=require(match.writeFile(state,log.handle,bytes("second\n"))==7,"normal log append ignores seek");if checked is error then return checked end if
+  checked=require(decode(stored(root,"logs/buffered.log"))=="first\nsecond\n","normal append extends existing log");if checked is error then return checked end if
+  checked=require(len(state.files[log.handle].data)==0 and state.files[log.handle].size==13 and state.files[log.handle].offset==13,"normal log tracks size without buffering history");if checked is error then return checked end if
+  match.closeFile(state,log.handle)
+  log=match.openFile(state,"logs/buffered.log",2)
+  checked=require(log.handle>0 and state.files[log.handle].size==13 and len(state.files[log.handle].data)==0,"reopen existing normal log without reading it");if checked is error then return checked end if
+  state.files[log.handle].root="relative"
+  checked=require(match.writeFile(state,log.handle,bytes("lost\n"))==0,"failed normal log append reports zero");if checked is error then return checked end if
+  state.files[log.handle].root=root
+  checked=require(match.writeFile(state,log.handle,bytes("lost\n"))==0,"failed normal log writer rejects retry");if checked is error then return checked end if
+  match.closeFile(state,log.handle)
+  checked=require(decode(stored(root,"logs/buffered.log"))=="first\nsecond\n","failed normal append never publishes on close");if checked is error then return checked end if
+  limit=match.openFile(state,"logs/limit.log",2)
+  checked=require(limit.handle>0,"open normal log for size limit");if checked is error then return checked end if
+  state.files[limit.handle].size=67108864
+  checked=require(match.writeFile(state,limit.handle,bytes("x"))==0,"normal log refuses write past 64 MiB");if checked is error then return checked end if
+  match.closeFile(state,limit.handle)
+  checked=require(decode(stored(root,"logs/limit.log"))=="","limit failure preserves log");if checked is error then return checked end if
   log=match.openFile(state,"logs/games.log",3)
   checked=require(log.handle>0 and state.files[log.handle].size==0,"open new sync log");if checked is error then return checked end if
   checked=require(match.writeFile(state,log.handle,bytes("first\n"))==6,"first direct sync log append");if checked is error then return checked end if

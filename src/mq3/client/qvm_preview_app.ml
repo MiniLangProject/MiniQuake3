@@ -792,7 +792,7 @@ function runMatchWithLoading(archive,map,mapName,qvmRoot,maxFrames,settings,sess
   // The menu's live fullscreen context can carry directly into the match.
   // Direct launches and changed video modes still open their configured mode.
   state=try(bootMatch(archive,map,mapName,qvmRoot,settings,source,session));if state is error then return state end if
-  mode=void;if session!=void then mode=desktopVideo.reuseForMatch(state.context.cvars,session.videoWidth,session.videoHeight,session.videoFallback) end if
+  mode=void;if session!=void then mode=desktopVideo.reuseForMatch(state.context.cvars,session.videoWidth,session.videoHeight,session.videoFallback,session.videoMode) end if
   if mode==void then previousVideo=void;if session!=void then previousVideo=session.videoMode end if;mode=desktopVideo.open(state.context.cvars,previousVideo) end if
   if mode is error then window.shutdown();match.shutdown(state);return mode end if
   resources=LoadingResources(state,session,false,void,void,void,void,void,void,void,void,void,void)

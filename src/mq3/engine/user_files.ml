@@ -51,7 +51,10 @@ extern function resolveNative(root as ptr,rootLength as i32,name as ptr,nameLeng
 /// directories and verify that a temporary sibling can be created/deleted.
 /// Existing read-only or delete-locked targets are rejected.
 extern function preflightWriteNative(root as ptr,rootLength as i32,name as ptr,nameLength as i32) from "miniquake3_userfiles.dll" symbol "mq3_user_preflight_write" returns i32
-/// Append and flush only the supplied bytes. Used for synchronous VM log
+/// Append only the supplied bytes without forcing a disk flush. Used for
+/// FS_APPEND VM log writes; config and score files use atomic replacement.
+extern function appendNative(root as ptr,rootLength as i32,name as ptr,nameLength as i32,data as ptr,length as i32) from "miniquake3_userfiles.dll" symbol "mq3_user_append" returns i32
+/// Append and flush only the supplied bytes. Used for FS_APPEND_SYNC VM log
 /// writes; config and score files continue to use atomic replacement.
 extern function appendSyncNative(root as ptr,rootLength as i32,name as ptr,nameLength as i32,data as ptr,length as i32) from "miniquake3_userfiles.dll" symbol "mq3_user_append_sync" returns i32
 /// Atomically replace a validated user file through a temporary file in the same directory.
@@ -93,6 +96,13 @@ function preflightWrite(store,name)
   if store==void or store.root=="" then return false end if
   root=bytes(store.root);path=bytes(name)
   return preflightWriteNative(nativeBytesPtr(root),len(root),nativeBytesPtr(path),len(path))!=0
+end function
+/// Return true only after a bounded append has been accepted by the native
+/// host. This publishes each log line without requiring a disk flush.
+function append(root,name,data)
+  if root=="" or len(data)>MAX_BYTES then return false end if
+  rootBytes=bytes(root);path=bytes(name)
+  return appendNative(nativeBytesPtr(rootBytes),len(rootBytes),nativeBytesPtr(path),len(path),nativeBytesPtr(data),len(data))!=0
 end function
 /// Return true only after a bounded append has been flushed by the native host.
 /// Accept the root directly to avoid constructing a temporary 64-handle Store

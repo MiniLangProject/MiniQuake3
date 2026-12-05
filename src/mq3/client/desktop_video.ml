@@ -23,7 +23,45 @@ struct ActiveMode
   fallback
   /// True when a failed restart restored a usable previous display context.
   recovered
+  /// Cvars and native settings applied by the last successful open or reuse.
+  preferences
 end struct
+
+/// Saved graphics preferences and the effective native settings for a live GL context.
+struct VideoPreferences
+  /// Archived graphics values before a later video restart changes them.
+  cvars
+  /// OpenGL DLL used for the live context.
+  driverName
+  /// Whether optional OpenGL extensions were enabled for the live context.
+  allowExtensions
+  /// Refresh-rate request used for the live display mode.
+  frequency
+  /// Swap interval requested for the live GL context.
+  swapInterval
+  /// Texture filter applied to the live GL context.
+  textureMode
+  /// Texture bit depth applied to the live GL context.
+  textureBits
+  /// Anisotropic filter level applied to the live GL context.
+  anisotropy
+end struct
+
+/// Snapshot the last applied graphics values separately from later menu cvar writes.
+/// Reuse keeps pixel-format, driver and extension preferences from its existing
+/// context because it does not recreate those parts of the GL context.
+function capturePreferences(registry,driverName,allowExtensions,frequency,swapInterval,textureMode,textureBits,anisotropy,previous=void)
+  names=["r_mode","r_customwidth","r_customheight","r_fullscreen","r_glDriver","r_colorbits","r_depthbits","r_stencilbits","r_allowExtensions","r_displayRefresh","r_swapInterval","r_picmip","r_textureMode","r_texturebits","r_anisotropy"]
+  saved=[]
+  for each name in names
+    value=cvar.variableString(registry,name)
+    if previous!=void and (name=="r_glDriver" or name=="r_colorbits" or name=="r_depthbits" or name=="r_stencilbits" or name=="r_allowExtensions") then
+      for each pair in previous.cvars if pair[0]==name then value=pair[1] end if end for
+    end if
+    saved=saved+[[name,value]]
+  end for
+  return VideoPreferences(saved,driverName,allowExtensions,frequency,swapInterval,textureMode,textureBits,anisotropy)
+end function
 
 /// Calls `mq3.qcommon.cvar.get`, `mq3.qcommon.cvar.set2`, `mq3.renderer.tr_init.getModeInfo` and additional helpers from desktop video `requestedMode`. The final path returns `window.DisplayMode(dimensions[0],dimensions[1],fullscreen)`.
 /// @param registry Value used by `mode=cvar.get(registry,"r_mode","-1",cvar.ARCHIVE).integer`.
@@ -48,43 +86,49 @@ function requestedMode(registry,toggleFullscreen)
 end function
 
 /// Reopen the previous active display after a failed video restart. First try
-/// its accepted request dimensions, fullscreen state and pixel format, then
-/// a system-GL window at those dimensions. The actual surface can exceed the
-/// 4096-pixel request limit after an exclusive fullscreen desktop fallback.
-/// A successful restore is reported as an active mode so
-/// callers reupload every GL texture into the new context.
-function restorePrevious(registry,previousMode,previousConfig,cause)
-  if previousMode==void or previousConfig==void then return cause end if
+/// its accepted dimensions, fullscreen state, pixel format and applied driver,
+/// extension, refresh and swap settings. Only a failed restore tries the safe
+/// system-GL window. The actual surface can exceed the 4096-pixel request
+/// limit after an exclusive fullscreen desktop fallback. A successful restore
+/// is reported as an active mode so callers reupload GL textures.
+function restorePrevious(registry,previousMode,previousConfig,cause,fault=0)
+  if previousMode==void or previousConfig==void or previousMode.preferences==void then return cause end if
+  previous=previousMode.preferences
   for attempt=0 to 1
-    window.resetVideo();window.setAllowExtensions(true)
+    window.resetVideo()
     fullscreen=previousMode.fullscreen;colorBits=previousConfig[1];depthBits=previousConfig[2];stencilBits=previousConfig[3]
-    if attempt==1 then fullscreen=false;colorBits=24;depthBits=24;stencilBits=8 end if
-    opened=window.openConfigured(previousMode.requestedWidth,previousMode.requestedHeight,"opengl32.dll",colorBits,depthBits,stencilBits,false,fullscreen,0,0)
+    driverName=previous.driverName;allowExtensions=previous.allowExtensions;frequency=previous.frequency;interval=previous.swapInterval
+    if attempt==1 then fullscreen=false;colorBits=24;depthBits=24;stencilBits=8;driverName="opengl32.dll";allowExtensions=true;frequency=0;interval=0 end if
+    window.setAllowExtensions(allowExtensions)
+    opened=error(7481,"injected previous video restore failure")
+    if attempt!=0 or fault!=3 then opened=window.openConfigured(previousMode.requestedWidth,previousMode.requestedHeight,driverName,colorBits,depthBits,stencilBits,false,fullscreen,frequency,interval) end if
     if not (opened is error) then
-      active=window.setMode(previousMode.requestedWidth,previousMode.requestedHeight,fullscreen,0)
+      active=window.setMode(previousMode.requestedWidth,previousMode.requestedHeight,fullscreen,frequency)
       if not (active is error) then
         actual=window.glConfiguration()
-        // The rejected request must not be mistaken for an applied setting on
-        // the next menu/match handoff. Preserve a genuine previous fallback.
-        wantedFullscreen=fullscreen or (attempt==0 and previousMode.fallback)
-        value="0";if wantedFullscreen then value="1" end if
-        cvar.set2(registry,"r_mode","-1",true)
-        cvar.set2(registry,"r_customwidth",str(previousMode.requestedWidth),true);cvar.set2(registry,"r_customheight",str(previousMode.requestedHeight),true)
-        cvar.set2(registry,"r_fullscreen",value,true);cvar.set2(registry,"r_glDriver","opengl32",true)
-        cvar.set2(registry,"r_colorbits",str(actual[1]),true);cvar.set2(registry,"r_depthbits",str(actual[2]),true)
-        cvar.set2(registry,"r_stencilbits",str(actual[3]),true);cvar.set2(registry,"r_allowExtensions","1",true)
-        cvar.set2(registry,"r_displayRefresh","0",true);cvar.set2(registry,"r_swapInterval","0",true)
-        cvar.set2(registry,"r_picmip",str(previousMode.picmip),true)
-        window.glSetSwapInterval(0)
-        window.setTextureSettings(previousMode.picmip,cvar.get(registry,"r_textureMode","GL_LINEAR_MIPMAP_NEAREST",cvar.ARCHIVE).string)
-        textureBits=cvar.get(registry,"r_texturebits","0",cvar.ARCHIVE).integer
-        if textureBits!=16 and textureBits!=32 then textureBits=0 end if
-        window.setTextureBits(textureBits)
-        anisotropy=cvar.get(registry,"r_anisotropy","4",cvar.ARCHIVE).integer
-        if anisotropy<1 then anisotropy=1 end if;if anisotropy>16 then anisotropy=16 end if
-        window.setAnisotropy(anisotropy)
+        // Undo the rejected request only after a working context exists.
+        for each pair in previous.cvars cvar.set2(registry,pair[0],pair[1],true) end for
+        if attempt==1 then
+          cvar.set2(registry,"r_mode","-1",true)
+          cvar.set2(registry,"r_customwidth",str(previousMode.requestedWidth),true);cvar.set2(registry,"r_customheight",str(previousMode.requestedHeight),true)
+          cvar.set2(registry,"r_fullscreen","0",true);cvar.set2(registry,"r_glDriver","opengl32",true)
+          cvar.set2(registry,"r_colorbits",str(actual[1]),true);cvar.set2(registry,"r_depthbits",str(actual[2]),true)
+          cvar.set2(registry,"r_stencilbits",str(actual[3]),true);cvar.set2(registry,"r_allowExtensions","1",true)
+          cvar.set2(registry,"r_displayRefresh","0",true);cvar.set2(registry,"r_swapInterval","0",true)
+        else
+          if window.glDriverFallback() then driverName="opengl32.dll";cvar.set2(registry,"r_glDriver","opengl32",true) end if
+          if actual[1]!=previousConfig[1] then cvar.set2(registry,"r_colorbits",str(actual[1]),true) end if
+          if actual[2]!=previousConfig[2] then cvar.set2(registry,"r_depthbits",str(actual[2]),true) end if
+          if actual[3]!=previousConfig[3] then cvar.set2(registry,"r_stencilbits",str(actual[3]),true) end if
+          if active.fullscreen!=previousMode.fullscreen and not previousMode.fallback then value="0";if active.fullscreen then value="1" end if;cvar.set2(registry,"r_fullscreen",value,true) end if
+        end if
+        window.glSetSwapInterval(interval)
+        window.setTextureSettings(previousMode.picmip,previous.textureMode)
+        window.setTextureBits(previous.textureBits)
+        window.setAnisotropy(previous.anisotropy)
+        restored=capturePreferences(registry,driverName,allowExtensions,frequency,interval,previous.textureMode,previous.textureBits,previous.anisotropy)
         print "MiniQuake3: video restart failed; previous display restored: "+cause.message
-        return ActiveMode(active.width,active.height,previousMode.requestedWidth,previousMode.requestedHeight,active.fullscreen,previousMode.picmip,attempt==0 and previousMode.fallback,true)
+        return ActiveMode(active.width,active.height,previousMode.requestedWidth,previousMode.requestedHeight,active.fullscreen,previousMode.picmip,attempt==0 and previousMode.fallback,true,restored)
       end if
     end if
   end for
@@ -93,10 +137,10 @@ function restorePrevious(registry,previousMode,previousConfig,cause)
 end function
 
 /// Recreates the OpenGL context so driver, pixel format, and extension changes from the retail graphics menu take effect on `vid_restart`.
-/// @param registry Graphics cvars; a failed restart restores values matching the recovered display.
+/// @param registry Graphics cvars; a failed restart restores the prior applied values when its context can be reopened.
 /// @param toggleFullscreen Whether Alt+Enter should toggle the currently active display.
 /// @param previousMode Last successfully applied active mode, or void for initial startup.
-/// @param fault Test-only fault: 1 rejects both opens, 2 rejects the new setMode.
+/// @param fault Test-only fault: 1 rejects both new opens, 2 rejects the new setMode, 3 rejects new opens and the first restore.
 function applyWithFault(registry,toggleFullscreen,previousMode,fault)
   previousConfig=void;if previousMode!=void and window.glAvailable() then previousConfig=window.glConfiguration() end if
   mode=requestedMode(registry,toggleFullscreen)
@@ -117,11 +161,11 @@ function applyWithFault(registry,toggleFullscreen,previousMode,fault)
   window.resetVideo()
   window.setAllowExtensions(allowExtensions)
   opened=error(7481,"injected video open failure")
-  if fault!=1 then opened=window.openConfigured(mode.width,mode.height,driverName,colorBits,depthBits,stencilBits,false,mode.fullscreen,frequency,interval) end if
+  if fault!=1 and fault!=3 then opened=window.openConfigured(mode.width,mode.height,driverName,colorBits,depthBits,stencilBits,false,mode.fullscreen,frequency,interval) end if
   if opened is error then
     window.resetVideo();window.setAllowExtensions(true)
-    if fault!=1 then opened=window.openConfigured(mode.width,mode.height,"opengl32.dll",24,24,8,false,false,0,0) end if
-    if opened is error then return restorePrevious(registry,previousMode,previousConfig,opened) end if
+    if fault!=1 and fault!=3 then opened=window.openConfigured(mode.width,mode.height,"opengl32.dll",24,24,8,false,false,0,0) end if
+    if opened is error then return restorePrevious(registry,previousMode,previousConfig,opened,fault) end if
     cvar.set2(registry,"r_glDriver","opengl32",true)
     cvar.set2(registry,"r_colorbits","0",true)
     cvar.set2(registry,"r_depthbits","0",true)
@@ -130,13 +174,14 @@ function applyWithFault(registry,toggleFullscreen,previousMode,fault)
     // r_fullscreen remains the requested mode. The fallback is windowed only
     // for this context; an explicit vid_restart can retry fullscreen later.
     frequency=0;interval=0;colorBits=0;depthBits=0;stencilBits=8
+    driverName="opengl32.dll";allowExtensions=true
     fallback=mode.fullscreen
     mode=window.DisplayMode(mode.width,mode.height,false)
   end if
-  if window.glDriverFallback() then cvar.set2(registry,"r_glDriver","opengl32",true) end if
+  if window.glDriverFallback() then driverName="opengl32.dll";cvar.set2(registry,"r_glDriver","opengl32",true) end if
   active=error(7480,"injected video setMode failure")
   if fault!=2 then active=window.setMode(mode.width,mode.height,mode.fullscreen,frequency) end if
-  if active is error then return restorePrevious(registry,previousMode,previousConfig,active) end if
+  if active is error then return restorePrevious(registry,previousMode,previousConfig,active,fault) end if
   actual=window.glConfiguration()
   if colorBits!=0 and actual[1]!=colorBits then cvar.set2(registry,"r_colorbits",str(actual[1]),true) end if
   if depthBits!=0 and actual[2]!=depthBits then cvar.set2(registry,"r_depthbits",str(actual[2]),true) end if
@@ -152,7 +197,8 @@ function applyWithFault(registry,toggleFullscreen,previousMode,fault)
   anisotropy=cvar.get(registry,"r_anisotropy","4",cvar.ARCHIVE).integer
   if anisotropy<1 then anisotropy=1 end if;if anisotropy>16 then anisotropy=16 end if
   window.setAnisotropy(anisotropy)
-  return ActiveMode(active.width,active.height,mode.width,mode.height,active.fullscreen,picmip,fallback,false)
+  preferences=capturePreferences(registry,driverName,allowExtensions,frequency,interval,textureMode,textureBits,anisotropy)
+  return ActiveMode(active.width,active.height,mode.width,mode.height,active.fullscreen,picmip,fallback,false,preferences)
 end function
 
 /// Apply video settings, restoring a live previous mode if the restart fails.
@@ -175,7 +221,8 @@ end function
 /// @param activeWidth Actual surface width last applied by the menu.
 /// @param activeHeight Actual surface height last applied by the menu.
 /// @param knownFallback Whether the current window was opened as a fullscreen fallback.
-function reuseForMatch(registry,activeWidth,activeHeight,knownFallback)
+/// @param previousMode Last successfully applied mode, used to retain context-only preferences.
+function reuseForMatch(registry,activeWidth,activeHeight,knownFallback,previousMode=void)
   if not window.glAvailable() then return void end if
   mode=requestedMode(registry,false)
   actual=window.glConfiguration()
@@ -213,5 +260,10 @@ function reuseForMatch(registry,activeWidth,activeHeight,knownFallback)
   anisotropy=cvar.get(registry,"r_anisotropy","4",cvar.ARCHIVE).integer
   if anisotropy<1 then anisotropy=1 end if;if anisotropy>16 then anisotropy=16 end if
   window.setAnisotropy(anisotropy)
-  return ActiveMode(active.width,active.height,mode.width,mode.height,active.fullscreen,picmip,windowedFallback,false)
+  previousPreferences=void;if previousMode!=void then previousPreferences=previousMode.preferences end if
+  driverName="opengl32.dll";if cvar.variableString(registry,"r_glDriver")=="3dfxvgl" or cvar.variableString(registry,"r_glDriver")=="3dfxvgl.dll" then driverName="3dfxvgl.dll" end if
+  allowExtensions=cvar.get(registry,"r_allowExtensions","1",cvar.ARCHIVE).integer!=0
+  if previousPreferences!=void then driverName=previousPreferences.driverName;allowExtensions=previousPreferences.allowExtensions end if
+  preferences=capturePreferences(registry,driverName,allowExtensions,frequency,interval,textureMode,textureBits,anisotropy,previousPreferences)
+  return ActiveMode(active.width,active.height,mode.width,mode.height,active.fullscreen,picmip,windowedFallback,false,preferences)
 end function

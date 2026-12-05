@@ -137,6 +137,7 @@ function initializeVm(state,levelTime,maxClients,restart)
 end function
 
 /// Update `state.botEnable`, `state.slot`, `state.active` in server.game_vm; the normal completion returns `state.slot`.
+/// A failed GAME_INIT releases the loaded VM slot before returning the error.
 ///
 /// Validation failures include `game VM: invalid initialization`; `game VM: module load failed`.
 /// Direct state writes: `state.botEnable`, `state.slot`, `state.active`.
@@ -150,12 +151,13 @@ function initialize(state,levelTime,maxClients)
   state.slot=host.loadFn(host.machineRuntime,"qagame",host.syscall)
   if state.slot is error or state.slot==void then failed=state.slot;state.slot=void;if failed is error then return failed end if;return error(3432,"game VM: module load failed") end if
   state.active=true
-  initialized=initializeVm(state,levelTime,maxClients,false)
-  if initialized is error then host.freeFn(host.machineRuntime,state.slot);state.slot=void;state.active=false;return initialized end if
+  initialized=try(initializeVm(state,levelTime,maxClients,false))
+  if initialized is error then ignored=try(host.freeFn(host.machineRuntime,state.slot));state.slot=void;state.active=false;return initialized end if
   return state.slot
 end function
 
 /// Update `state.slot`, `state.active`, `state.entityParsePoint` in server.game_vm; the normal completion returns `state.slot`.
+/// A failed host restart or restarted GAME_INIT releases the VM slot.
 ///
 /// Validation failures include `game VM: module restart failed`.
 /// Direct state writes: `state.slot`, `state.active`, `state.entityParsePoint`.
@@ -164,19 +166,21 @@ end function
 /// @param maxClients Max clients passed as `maxClients` to `mq3.server.game_vm.initializeVm`.
 function restart(state,levelTime,maxClients)
   slot=requireActive(state)
-  stopped=invoke(state,[GAME_SHUTDOWN,1]);if stopped is error then return stopped end if
-  restarted=state.host.restartFn(state.host.machineRuntime,slot)
+  stopped=try(invoke(state,[GAME_SHUTDOWN,1]));if stopped is error then return stopped end if
+  restarted=try(state.host.restartFn(state.host.machineRuntime,slot))
   if restarted is error or restarted==void then
-    failed=restarted;state.host.freeFn(state.host.machineRuntime,slot);state.slot=void;state.active=false;state.entityParsePoint=void
+    failed=restarted;ignored=try(state.host.freeFn(state.host.machineRuntime,slot));state.slot=void;state.active=false;state.entityParsePoint=void
     if failed is error then return failed end if;return error(3432,"game VM: module restart failed")
   end if
   state.slot=restarted
-  initialized=initializeVm(state,levelTime,maxClients,true)
-  if initialized is error then state.host.freeFn(state.host.machineRuntime,state.slot);state.slot=void;state.active=false;state.entityParsePoint=void;return initialized end if
+  initialized=try(initializeVm(state,levelTime,maxClients,true))
+  if initialized is error then ignored=try(state.host.freeFn(state.host.machineRuntime,state.slot));state.slot=void;state.active=false;state.entityParsePoint=void;return initialized end if
   return state.slot
 end function
 
 /// Update `state.slot`, `state.active`, `state.entityParsePoint` in server.game_vm.
+/// Release the VM slot even when its GAME_SHUTDOWN callback fails, returning
+/// that callback error after clearing the host state.
 ///
 /// Validation failures include `game VM: missing state`.
 /// Direct state writes: `state.slot`, `state.active`, `state.entityParsePoint`.
@@ -184,7 +188,7 @@ end function
 function shutdown(state)
   if state==void then return error(3432,"game VM: missing state") end if
   if not state.active then return void end if
-  stopped=invoke(state,[GAME_SHUTDOWN,0]);released=state.host.freeFn(state.host.machineRuntime,state.slot)
+  stopped=try(invoke(state,[GAME_SHUTDOWN,0]));released=try(state.host.freeFn(state.host.machineRuntime,state.slot))
   state.slot=void;state.active=false;state.entityParsePoint=void
   if stopped is error then return stopped end if;if released is error then return released end if
   return void

@@ -14,9 +14,9 @@ def main():
     if native!=mini:raise RuntimeError('game export ABI mismatch\nC:\n'+native+'MiniLang:\n'+mini)
     subprocess.run([sys.executable,ROOT/'scripts/build.py','--source','tests/game_vm_lifecycle_contracts.ml','--output','game_vm_lifecycle_contracts.exe'],cwd=ROOT,check=True)
     value=run([ROOT/'build/game_vm_lifecycle_contracts.exe'],ROOT/'build',log=out/'contracts.log').strip()
-    if value!='PASS: 22 game VM lifecycle contracts':raise RuntimeError(value)
+    if value!='PASS: 26 game VM lifecycle contracts':raise RuntimeError(value)
     files=[harness,ROOT/'tests/game_vm_lifecycle_oracle.ml',ROOT/'src/mq3/server/game_vm.ml',ROOT/'tests/game_vm_lifecycle_contracts.ml']
-    report={'passed':True,'records':11,'contracts':22,
+    report={'passed':True,'records':11,'contracts':26,
       'scope':'SV_InitGameProgs, SV_InitGameVM, SV_RestartGameProgs and SV_ShutdownGameProgs order plus every qagame vmMain export wrapper.',
       'oracle':'Original Baseq3 g_public.h compiled directly for all gameExport_t ordinals.',
       'sources':{str(p.relative_to(ROOT)).replace('\\','/'):sha(p) for p in files}}

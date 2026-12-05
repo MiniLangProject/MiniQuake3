@@ -240,6 +240,10 @@ surfaces and common lightmap shader pairs to BSP vertex colors; custom shader
 effects retain their authored stages. Geometric Detail rebuilds curved patch
 geometry from `r_subdivisions`. Texture Quality requests 16-bit RGBA4 or
 32-bit RGBA8 GPU textures.
+If `vid_restart` fails, the game reopens the prior display with its last
+applied driver, extension, refresh, swap and texture settings and restores
+their saved Cvars. If that context cannot be reopened, it uses a windowed
+system OpenGL fallback and records the safe settings that actually opened.
 Controls, archived settings and single-player placement use the local
 `baseq3/q3config.cfg` beside the executable.
 Enter `/fps` in the active game's console to toggle the original Cgame FPS

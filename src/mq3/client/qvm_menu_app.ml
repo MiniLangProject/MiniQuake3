@@ -81,7 +81,7 @@ function runMenu(archive,bootstrapMap,qvmRoot,session,openLevelSelect)
   catalog=void
   // Returning from a match can keep its live fullscreen GL context. Reuse it
   // when the requested mode still matches, avoiding a desktop mode reset.
-  mode=desktopVideo.reuseForMatch(state.context.cvars,session.videoWidth,session.videoHeight,session.videoFallback)
+  mode=desktopVideo.reuseForMatch(state.context.cvars,session.videoWidth,session.videoHeight,session.videoFallback,session.videoMode)
   if mode==void then mode=desktopVideo.open(state.context.cvars,session.videoMode) end if
   if mode is error then return abortMenu(state,session,catalog,mode) end if
   session.videoWidth=mode.width;session.videoHeight=mode.height;session.videoFallback=mode.fallback;session.videoMode=mode
